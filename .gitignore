@@ -1,0 +1,9 @@
+build/
+build-*/
+out/
+.cache/
+*.obj
+*.pdb
+*.ilk
+.vs/
+CMakeUserPresets.json
