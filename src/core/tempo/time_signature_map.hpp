@@ -35,11 +35,26 @@ public:
     // points.
     void removePoint(std::size_t index);
 
+    // Moves the point at `index` to a new position, re-sorting if that
+    // changes its order relative to the others. No-op if index is out of
+    // range. Same purpose as TempoMap::movePoint — editing the initial
+    // (bar 0) point without a remove-then-reinsert dance, since
+    // removePoint() refuses to drop the last remaining point.
+    void movePoint(std::size_t index, TimeSignaturePoint newPosition);
+
     [[nodiscard]] std::size_t numPoints() const noexcept { return points_.size(); }
     [[nodiscard]] const TimeSignaturePoint& point(std::size_t index) const { return points_[index]; }
 
     [[nodiscard]] MusicalPosition beatToMusicalPosition(double beatPosition) const;
     [[nodiscard]] double musicalPositionToBeat(const MusicalPosition& position) const;
+
+    // The signature point governing `beatPosition`: whichever point's bar
+    // has been reached by that beat's own bar, held constant until the next
+    // change — same rule beatToMusicalPosition already applies, exposed
+    // directly so a caller doesn't have to round-trip through
+    // MusicalPosition just to read numerator/denominator. Mirrors
+    // TempoMap::bpmAtBeat.
+    [[nodiscard]] TimeSignaturePoint signatureAtBeat(double beatPosition) const;
 
 private:
     void sortPoints();

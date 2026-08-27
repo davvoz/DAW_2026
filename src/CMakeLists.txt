@@ -34,6 +34,17 @@ add_library(daw_core_midi STATIC
 target_include_directories(daw_core_midi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(daw_core_midi PUBLIC daw_core daw_core_looping PRIVATE daw_core_warping daw_warnings)
 
+# Track/Project (post-Fase 14): a named group of placed AudioClips or
+# MidiClips (TrackKind-discriminated) plus a Project container of Tracks —
+# pure domain data, same header-only/INTERFACE treatment as daw_core_clip
+# above (no algorithm of its own; application::buildTrack/buildProject, in
+# daw_application, are what turn these into real graph/mixer wiring).
+# PUBLIC daw_core_midi since "Arrangement view unificata": Track::midiClips
+# appears in this target's own public header (track.hpp).
+add_library(daw_core_project INTERFACE)
+target_include_directories(daw_core_project INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(daw_core_project INTERFACE daw_core_clip daw_core_midi)
+
 # Built-in verification synth voice (Fase 12): sine oscillator + AR
 # envelope, driven by MidiClipPlayerNode. DSP, not Core — same independence
 # from Core/MIDI types already applied to loop_crossfade/click_synth (takes
@@ -195,6 +206,18 @@ target_link_libraries(daw_dsp_clip
   PRIVATE daw_dsp_looping daw_dsp_clip_plan daw_warnings
 )
 
+# Sample-rate conversion (post-Fase 14): closes the "nessun resampling" gap
+# documented since Fase 9 (decisione 16). Deliberately independent of
+# daw_dsp_clip — a caller resamples clip.source to the engine's rate
+# *before* building the AudioClip passed to prepareClipBuffer(), so this
+# stays a small, standalone, separately-testable utility, the same
+# separation-of-concerns already applied to loop_crossfade/warp_render_plan.
+add_library(daw_dsp_resampling STATIC
+  dsp/resampling/linear_resampler.cpp
+)
+target_include_directories(daw_dsp_resampling PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(daw_dsp_resampling PUBLIC daw_core_clip PRIVATE daw_warnings)
+
 # RtAudio adapter for core::audio_io::IAudioDeviceIO. RtAudio itself is
 # PRIVATE: it is an implementation detail of this target, not something
 # consumers of daw_infrastructure_audio_io should ever need to include.
@@ -265,11 +288,14 @@ add_library(daw_application STATIC
   application/audio_engine.cpp
   application/graph_engine.cpp
   application/mixer.cpp
+  application/track_builder.cpp
+  application/project_builder.cpp
   application/composition_root.cpp
 )
 target_include_directories(daw_application PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(daw_application
   PUBLIC daw_core daw_infrastructure_threading daw_infrastructure_memory daw_core_graph_nodes
+         daw_core_project daw_core_tempo daw_core_transport daw_dsp_clip daw_dsp_timestretch
   PRIVATE daw_infrastructure_audio_io daw_warnings
 )
 
@@ -304,19 +330,22 @@ add_library(daw_gui_browser STATIC
 target_include_directories(daw_gui_browser PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(daw_gui_browser PRIVATE daw_warnings)
 
-# Fase 14 (scope ridotto): piano roll + mixer view + clip/waveform editor +
-# inspector + browser minimi, la prima GUI reale sotto src/gui/ (a
-# differenza di tools/gui_debug, ad-hoc e fuori dall'architettura a fasi —
-# vedi tools/CMakeLists.txt). Vedi ARCHITECTURE.md Fase 14 per lo scope e
-# le decisioni.
+# Fase 14 (scope ridotto) + Arrangement view unificata (post-Fase 14): piano
+# roll + mixer view + clip/waveform editor + inspector + browser +
+# arrangement, la prima GUI reale sotto src/gui/ (a differenza di
+# tools/gui_debug, ad-hoc e fuori dall'architettura a fasi — vedi
+# tools/CMakeLists.txt). Vedi ARCHITECTURE.md Fase 14 e "Arrangement view
+# unificata" per lo scope e le decisioni.
 add_executable(daw_gui
   gui/pianoroll/piano_roll_view.cpp
   gui/mixer/mixer_view.cpp
   gui/waveform_editor/waveform_view.cpp
   gui/inspector/note_inspector_view.cpp
   gui/browser/file_browser_view.cpp
-  gui/backend/midi_playback_controller.cpp
-  gui/backend/clip_playback_controller.cpp
+  gui/arrangement/arrangement_view.cpp
+  gui/common/win32_file_dialog.cpp
+  gui/common/synthetic_tone.cpp
+  gui/backend/playback_engine.cpp
   gui/main.cpp
 )
 target_link_libraries(daw_gui PRIVATE
@@ -329,6 +358,7 @@ target_link_libraries(daw_gui PRIVATE
   daw_infrastructure_filesystem
   daw_dsp_clip
   daw_dsp_timestretch
+  daw_dsp_resampling
   imgui
   daw_warnings
 )

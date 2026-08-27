@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 #include "dsp/clip/warp_render_plan.hpp"
@@ -29,20 +30,25 @@ constexpr std::size_t kMaxCrossfadeFrames = 512;
 // mistake. See ARCHITECTURE.md Fase 9 Design Review, difetto C19.
 constexpr double kMaxRenderSeconds = 4.0 * 3600.0;
 
-// Reads `count` frames of `source` starting at `start`, zero-padding
-// beyond the source's own end, into a caller-provided scratch buffer, and
-// returns a pointer to it. Zero-padding (not clamping the read count) is
-// required whenever `start + count` extends past `source.numFrames()` —
+// Reads `count` frames of `source` starting at absolute source frame
+// `start`, zero-padding beyond `validEnd`, into a caller-provided scratch
+// buffer, and returns a pointer to it. Zero-padding (not clamping the read
+// count) is required whenever `start + count` extends past `validEnd` —
 // which legitimately happens near the tail of a render, since the stretch
 // algorithm needs lookahead beyond the clip's own end. An earlier version
 // clamped instead, which starved process() of the frames it needs and
 // produced a growing timing drift (Fase 9 Design Review, fourth pass,
 // difetto C1-bis); zero-padding instead matches the reference example's
 // own `inWav.resize(inputIndex)`.
+//
+// `validEnd` is the caller's boundary of "real" audio, not necessarily
+// `source.numFrames()`: a trimmed clip (AudioClip::sourceLengthSeconds)
+// must not leak real source material from past its own trimmed end into
+// the render, so callers pass the trim's own end instead of the full
+// source's end — see renderWarped's `trimEndFrame` below.
 const float* readPaddedOrDirect(const AudioSampleBuffer& source, std::size_t channel, std::size_t start,
-                                 std::size_t count, std::vector<float>& scratch) {
-    const std::size_t nativeFrames = source.numFrames();
-    const std::size_t realAvailable = nativeFrames > start ? std::min(count, nativeFrames - start) : 0;
+                                 std::size_t count, std::size_t validEnd, std::vector<float>& scratch) {
+    const std::size_t realAvailable = validEnd > start ? std::min(count, validEnd - start) : 0;
     if (realAvailable >= count) {
         return source.channels[channel].data() + start;
     }
@@ -76,8 +82,26 @@ std::shared_ptr<const AudioSampleBuffer> renderWarped(const AudioClip& clip, ITi
     const AudioSampleBuffer& source = *clip.source;
     const auto numChannels = source.numChannels();
     const double sampleRate = source.sampleRate;
-    const auto nativeFrames = source.numFrames();
-    const double nativeDurationSeconds = static_cast<double>(nativeFrames) / sampleRate;
+    const auto sourceFrames = source.numFrames();
+
+    // Trim: clip-local audio-time 0 (what warpMarkers below is expressed
+    // against) is sourceOffsetFrames within the real source buffer, and the
+    // clip's own native duration stops at trimEndFrame — never at
+    // source.numFrames() itself unless the clip is untrimmed. Every read
+    // below is expressed as `sourceOffsetFrames + clipLocalFrame`, and
+    // `trimEndFrame` (not sourceFrames) is what readPaddedOrDirect
+    // zero-pads against, so a trimmed clip never leaks real audio from past
+    // its own selected region into the render.
+    const auto sourceOffsetFrames =
+        std::min(static_cast<std::size_t>(std::max(0.0, clip.sourceOffsetSeconds) * sampleRate), sourceFrames);
+    const auto availableFrames = sourceFrames - sourceOffsetFrames;
+    const auto trimmedFrames =
+        clip.sourceLengthSeconds.has_value()
+            ? std::min(availableFrames,
+                       static_cast<std::size_t>(std::max(0.0, *clip.sourceLengthSeconds) * sampleRate))
+            : availableFrames;
+    const std::size_t trimEndFrame = sourceOffsetFrames + trimmedFrames;
+    const double nativeDurationSeconds = static_cast<double>(trimmedFrames) / sampleRate;
 
     const double clipStartBeat = tempoMap->secondsToBeat(clip.startPositionSeconds);
     // Anchor: `beatAtZero` is the warp mapping's own beat value at audio
@@ -110,9 +134,12 @@ std::shared_ptr<const AudioSampleBuffer> renderWarped(const AudioClip& clip, ITi
     stretchAlgorithm.setParameters(TimeStretchParameters{});
 
     // Output-domain position (frames from render start) -> input-domain
-    // (source) position, in fractional frames: project time -> project
-    // beat -> clip-local beat (anchored via + beatAtZero, see above) ->
-    // clip audio-time -> source frame.
+    // position, in fractional *clip-local* frames (audio-time 0 == the
+    // trim's own start, i.e. sourceOffsetFrames within the real source
+    // buffer — see the trim block above): project time -> project beat ->
+    // clip-local beat (anchored via + beatAtZero, see above) -> clip
+    // audio-time -> clip-local frame. Every reader below adds
+    // sourceOffsetFrames back on to reach an absolute source frame.
     const auto mapOutputFrameToInputFrame = [&](double outputFrame) -> double {
         const double projectSeconds = clip.startPositionSeconds + outputFrame / sampleRate;
         const double beat = tempoMap->secondsToBeat(projectSeconds) - clipStartBeat + beatAtZero;
@@ -128,7 +155,8 @@ std::shared_ptr<const AudioSampleBuffer> renderWarped(const AudioClip& clip, ITi
         std::vector<std::vector<float>> seekScratch(numChannels);
         std::vector<const float*> seekPointers(numChannels);
         for (std::size_t c = 0; c < numChannels; ++c) {
-            seekPointers[c] = readPaddedOrDirect(source, c, 0, plan.seekFrames, seekScratch[c]);
+            seekPointers[c] =
+                readPaddedOrDirect(source, c, sourceOffsetFrames, plan.seekFrames, trimEndFrame, seekScratch[c]);
         }
         stretchAlgorithm.seek(std::span<const float* const>(seekPointers.data(), numChannels), plan.seekFrames);
     }
@@ -140,7 +168,8 @@ std::shared_ptr<const AudioSampleBuffer> renderWarped(const AudioClip& clip, ITi
     for (const RenderChunk& chunk : plan.chunks) {
         const std::size_t chunkInputFrames = chunk.inputEnd - chunk.inputStart;
         for (std::size_t c = 0; c < numChannels; ++c) {
-            inputPointers[c] = readPaddedOrDirect(source, c, chunk.inputStart, chunkInputFrames, inputScratch[c]);
+            inputPointers[c] = readPaddedOrDirect(source, c, sourceOffsetFrames + chunk.inputStart, chunkInputFrames,
+                                                    trimEndFrame, inputScratch[c]);
             outputPointers[c] = result->channels[c].data() + chunk.outputStart;
         }
         stretchAlgorithm.process(std::span<const float* const>(inputPointers.data(), numChannels), chunkInputFrames,
@@ -264,6 +293,85 @@ std::shared_ptr<const AudioSampleBuffer> bakeLoopCrossfade(const AudioSampleBuff
     return result;
 }
 
+// Slices `source[offsetSeconds, offsetSeconds + lengthSeconds)` into a new
+// buffer, zero-padding nothing (unlike readPaddedOrDirect above: there is
+// no stretch-algorithm lookahead to satisfy here, so the result is simply
+// as long as the real trimmed material allows). Only called for an
+// untrimmed-vs-trimmed *unwarped* clip — renderWarped applies its own trim
+// directly against `clip.source` (see sourceOffsetFrames/trimEndFrame
+// there) without ever materializing an intermediate trimmed copy.
+std::shared_ptr<const AudioSampleBuffer> applyTrim(const AudioSampleBuffer& source, double offsetSeconds,
+                                                     const std::optional<double>& lengthSeconds) {
+    auto result = std::make_shared<AudioSampleBuffer>();
+    result->sampleRate = source.sampleRate;
+    result->channels.resize(source.numChannels());
+
+    const std::size_t sourceFrames = source.numFrames();
+    const auto offsetFrames = std::min(static_cast<std::size_t>(std::max(0.0, offsetSeconds) * source.sampleRate),
+                                        sourceFrames);
+    const std::size_t availableFrames = sourceFrames - offsetFrames;
+    const std::size_t lengthFrames =
+        lengthSeconds.has_value()
+            ? std::min(availableFrames, static_cast<std::size_t>(std::max(0.0, *lengthSeconds) * source.sampleRate))
+            : availableFrames;
+
+    for (std::size_t c = 0; c < source.numChannels(); ++c) {
+        const auto begin = source.channels[c].begin() + static_cast<std::ptrdiff_t>(offsetFrames);
+        result->channels[c].assign(begin, begin + static_cast<std::ptrdiff_t>(lengthFrames));
+    }
+    return result;
+}
+
+// Bakes a linear amplitude fade-in/fade-out envelope into `input`'s copy.
+// Applied last, after warp and loop baking, on the buffer that's already
+// indexed one sample per project-time instant — the same reason gain/pan
+// aren't done here either: this is purely an amplitude envelope over
+// already-final content, not a DSP operation that needs source-domain
+// context (unlike renderWarped/bakeLoopCrossfade above).
+//
+// fadeInFrames/fadeOutFrames are clamped to input.numFrames() and, if their
+// sum still exceeds it, scaled down proportionally so the two fades never
+// overlap into a negative-length middle section. A user dragging both fade
+// handles past the clip's own length is a normal, reachable UI interaction
+// (same "reachable, not a programming error" convention as the loop bake
+// above), not something that should invert or negate the envelope.
+//
+// The envelope is a plain linear ramp (0->1 / 1->0), not the equal-power
+// law used by applyEqualPowerCrossfade (dsp/looping/loop_crossfade.hpp):
+// equal-power exists to keep total energy constant between two *live*
+// signals at a splice point, which doesn't apply when one side is silence.
+std::shared_ptr<const AudioSampleBuffer> applyFades(const AudioSampleBuffer& input, double fadeInSeconds,
+                                                      double fadeOutSeconds) {
+    auto result = std::make_shared<AudioSampleBuffer>();
+    result->sampleRate = input.sampleRate;
+    result->channels = input.channels;
+
+    const std::size_t numFrames = input.numFrames();
+    if (numFrames == 0) {
+        return result;
+    }
+
+    auto fadeInFrames = std::min(static_cast<std::size_t>(std::max(0.0, fadeInSeconds) * input.sampleRate), numFrames);
+    auto fadeOutFrames =
+        std::min(static_cast<std::size_t>(std::max(0.0, fadeOutSeconds) * input.sampleRate), numFrames);
+    if (fadeInFrames + fadeOutFrames > numFrames) {
+        const double scale = static_cast<double>(numFrames) / static_cast<double>(fadeInFrames + fadeOutFrames);
+        fadeInFrames = static_cast<std::size_t>(static_cast<double>(fadeInFrames) * scale);
+        fadeOutFrames = static_cast<std::size_t>(static_cast<double>(fadeOutFrames) * scale);
+    }
+
+    for (std::size_t c = 0; c < result->numChannels(); ++c) {
+        for (std::size_t i = 0; i < fadeInFrames; ++i) {
+            result->channels[c][i] *= static_cast<float>(i) / static_cast<float>(fadeInFrames);
+        }
+        for (std::size_t i = numFrames - fadeOutFrames; i < numFrames; ++i) {
+            const std::size_t distFromEnd = numFrames - i;
+            result->channels[c][i] *= static_cast<float>(distFromEnd) / static_cast<float>(fadeOutFrames);
+        }
+    }
+    return result;
+}
+
 }  // namespace
 
 std::shared_ptr<const AudioSampleBuffer> prepareClipBuffer(const AudioClip& clip,
@@ -287,14 +395,19 @@ std::shared_ptr<const AudioSampleBuffer> prepareClipBuffer(const AudioClip& clip
         return empty;
     }
 
+    const bool isTrimmed = clip.sourceOffsetSeconds > 0.0 || clip.sourceLengthSeconds.has_value();
     const std::shared_ptr<const AudioSampleBuffer> content =
-        clip.warpEnabled ? renderWarped(clip, stretchAlgorithm, tempoMap) : clip.source;
+        clip.warpEnabled
+            ? renderWarped(clip, stretchAlgorithm, tempoMap)
+            : (isTrimmed ? applyTrim(*clip.source, clip.sourceOffsetSeconds, clip.sourceLengthSeconds) : clip.source);
 
-    if (!clip.loopEnabled) {
-        return content;
+    const std::shared_ptr<const AudioSampleBuffer> looped =
+        clip.loopEnabled ? bakeLoopCrossfade(*content, resolveLoopFrameRange(clip, *content, tempoMap)) : content;
+
+    if (clip.fadeInSeconds <= 0.0 && clip.fadeOutSeconds <= 0.0) {
+        return looped;
     }
-
-    return bakeLoopCrossfade(*content, resolveLoopFrameRange(clip, *content, tempoMap));
+    return applyFades(*looped, clip.fadeInSeconds, clip.fadeOutSeconds);
 }
 
 }  // namespace daw::dsp::clip

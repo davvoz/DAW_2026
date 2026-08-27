@@ -94,6 +94,16 @@ void MidiClipPlayerNode::process(const AudioBlockContext& context) noexcept {
         if (noteBeat >= localBlockEndBeat) {
             break;
         }
+        // clip.lengthBeats, when set, is a hard trigger cutoff: notes are
+        // sorted by startBeat, so once one falls at/after it every
+        // remaining note does too (this is a break, not a skip-and-
+        // continue). Already-triggered notes still ring out to their own
+        // note.durationBeats — same block-granularity, no-hard-cut
+        // convention this node already applies at a loop boundary (see
+        // decisione 5/6, class comment).
+        if (clip.lengthBeats.has_value() && noteBeat >= *clip.lengthBeats) {
+            break;
+        }
 
         std::uint32_t slot = kMaxVoices;
         for (std::uint32_t v = 0; v < kMaxVoices; ++v) {

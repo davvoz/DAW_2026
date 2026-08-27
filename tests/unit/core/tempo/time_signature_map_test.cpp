@@ -56,6 +56,23 @@ TEST(TimeSignatureMapTest, RoundTripsAcrossASignatureChange) {
     }
 }
 
+TEST(TimeSignatureMapTest, MovePointChangesTheInitialSignatureInPlace) {
+    TimeSignatureMap map;
+    map.movePoint(0, TimeSignaturePoint{0, 3, 4});  // 4/4 -> 3/4, still anchored at bar 0
+
+    EXPECT_EQ(map.numPoints(), 1u);
+    const MusicalPosition atBar2 = map.beatToMusicalPosition(6.0);  // 2 bars of 3/4 = 6 beats
+    EXPECT_EQ(atBar2.bar, 2);
+    EXPECT_EQ(atBar2.beatInBar, 0u);
+}
+
+TEST(TimeSignatureMapTest, MovePointOutOfRangeIsANoOp) {
+    TimeSignatureMap map;
+    map.movePoint(5, TimeSignaturePoint{0, 3, 4});
+    EXPECT_EQ(map.point(0).numerator, 4u);
+    EXPECT_EQ(map.point(0).denominator, 4u);
+}
+
 TEST(TimeSignatureMapTest, TickRoundingNeverReachesTicksPerBeat) {
     const TimeSignatureMap map;
     // Just under bar 1 (beat 4.0): floating-point rounding of the fractional
@@ -66,6 +83,25 @@ TEST(TimeSignatureMapTest, TickRoundingNeverReachesTicksPerBeat) {
     EXPECT_EQ(pos.bar, 1);
     EXPECT_EQ(pos.beatInBar, 0u);
     EXPECT_EQ(pos.tick, 0u);
+}
+
+TEST(TimeSignatureMapTest, SignatureAtBeatIsConstantWithinASegment) {
+    const TimeSignatureMap map;
+    EXPECT_EQ(map.signatureAtBeat(0.0).numerator, 4u);
+    EXPECT_EQ(map.signatureAtBeat(3.5).numerator, 4u);
+    EXPECT_EQ(map.signatureAtBeat(100.0).denominator, 4u);
+}
+
+TEST(TimeSignatureMapTest, SignatureAtBeatChangesExactlyAtTheSignatureChangeBar) {
+    TimeSignatureMap map;
+    map.insertPoint(TimeSignaturePoint{4, 3, 4});  // switch to 3/4 starting at bar 4 (beat 16)
+
+    const TimeSignaturePoint justBefore = map.signatureAtBeat(15.999);
+    EXPECT_EQ(justBefore.numerator, 4u);
+
+    const TimeSignaturePoint atChange = map.signatureAtBeat(16.0);
+    EXPECT_EQ(atChange.numerator, 3u);
+    EXPECT_EQ(atChange.denominator, 4u);
 }
 
 TEST(TimeSignatureMapTest, RemovePointRefusesToGoBelowOnePoint) {

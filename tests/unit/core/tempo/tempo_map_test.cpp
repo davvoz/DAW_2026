@@ -69,6 +69,27 @@ TEST(TempoMapTest, ExtrapolatesAtConstantBpmBeforeFirstAndAfterLastPoint) {
     EXPECT_NEAR(map.beatToSeconds(10.0), secondsAt8 + 2.0, 1e-9);
 }
 
+TEST(TempoMapTest, BpmAtBeatIsConstantAcrossAJumpSegment) {
+    TempoMap map;
+    map.movePoint(0, TempoPoint{0.0, 120.0, TempoCurveType::Jump});
+    map.insertPoint(TempoPoint{4.0, 60.0, TempoCurveType::Jump});
+
+    EXPECT_NEAR(map.bpmAtBeat(0.0), 120.0, 1e-9);
+    EXPECT_NEAR(map.bpmAtBeat(3.9), 120.0, 1e-9);
+    EXPECT_NEAR(map.bpmAtBeat(4.0), 60.0, 1e-9);
+    EXPECT_NEAR(map.bpmAtBeat(10.0), 60.0, 1e-9);  // extrapolates past the last point
+}
+
+TEST(TempoMapTest, BpmAtBeatInterpolatesLinearlyAcrossARampSegment) {
+    TempoMap map;
+    map.movePoint(0, TempoPoint{0.0, 120.0, TempoCurveType::Ramp});
+    map.insertPoint(TempoPoint{4.0, 240.0, TempoCurveType::Jump});
+
+    EXPECT_NEAR(map.bpmAtBeat(0.0), 120.0, 1e-9);
+    EXPECT_NEAR(map.bpmAtBeat(2.0), 180.0, 1e-9);  // halfway: linear in beat, per Fase 7 decisione 2
+    EXPECT_NEAR(map.bpmAtBeat(4.0), 240.0, 1e-9);
+}
+
 TEST(TempoMapTest, RemovePointRefusesToGoBelowOnePoint) {
     TempoMap map;
     map.removePoint(0);

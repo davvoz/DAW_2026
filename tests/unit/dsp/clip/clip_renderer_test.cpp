@@ -604,5 +604,202 @@ TEST(ClipRendererTest, LoopPlaysWithHardCutWhenNoMaterialFollowsAtAll) {
     EXPECT_FLOAT_EQ(result->channels[0].back(), 1.0f);
 }
 
+TEST(ClipRendererTest, NoFadeIsANoOpReturningTheSameBufferIdentity) {
+    // Default fadeInSeconds/fadeOutSeconds (0.0) must not allocate a new
+    // buffer at all — same "cheap when not needed" contract already
+    // verified for warpEnabled==false (UnwarpedClipReturnsSourceUnchanged).
+    AudioClip clip;
+    clip.source = makeSineBuffer(440.0, 1.0);
+
+    SignalsmithTimeStretch stretch;
+    const auto result = prepareClipBuffer(clip, stretch, nullptr);
+
+    EXPECT_EQ(result, clip.source);
+}
+
+TEST(ClipRendererTest, FadeInRampsFromSilenceToFullLevel) {
+    auto buffer = std::make_shared<AudioSampleBuffer>();
+    buffer->sampleRate = kSampleRate;
+    buffer->channels.assign(1, std::vector<float>(4410, 1.0f));  // 0.1s, full scale
+
+    AudioClip clip;
+    clip.source = buffer;
+    clip.fadeInSeconds = 0.05;  // 2205 frames
+
+    SignalsmithTimeStretch stretch;
+    const auto result = prepareClipBuffer(clip, stretch, nullptr);
+
+    ASSERT_EQ(result->numFrames(), 4410u);
+    EXPECT_FLOAT_EQ(result->channels[0][0], 0.0f);                 // starts silent
+    EXPECT_NEAR(result->channels[0][1102], 0.5f, 0.01f);           // ~halfway up the ramp
+    EXPECT_FLOAT_EQ(result->channels[0][2205], 1.0f);              // fade complete, full level
+    EXPECT_FLOAT_EQ(result->channels[0][4409], 1.0f);              // unaffected tail, still full level
+}
+
+TEST(ClipRendererTest, FadeOutRampsFromFullLevelToSilence) {
+    auto buffer = std::make_shared<AudioSampleBuffer>();
+    buffer->sampleRate = kSampleRate;
+    buffer->channels.assign(1, std::vector<float>(4410, 1.0f));  // 0.1s, full scale
+
+    AudioClip clip;
+    clip.source = buffer;
+    clip.fadeOutSeconds = 0.05;  // 2205 frames
+
+    SignalsmithTimeStretch stretch;
+    const auto result = prepareClipBuffer(clip, stretch, nullptr);
+
+    ASSERT_EQ(result->numFrames(), 4410u);
+    EXPECT_FLOAT_EQ(result->channels[0][0], 1.0f);                 // unaffected head, still full level
+    EXPECT_FLOAT_EQ(result->channels[0][2204], 1.0f);              // last frame before the fade starts
+    EXPECT_NEAR(result->channels[0][3307], 0.5f, 0.01f);           // ~halfway down the ramp
+    EXPECT_NEAR(result->channels[0][4409], 0.0f, 0.01f);           // fades to (near-)silence at the very last frame
+}
+
+TEST(ClipRendererTest, OverlappingFadeInAndFadeOutAreScaledToFitWithoutGoingNegative) {
+    // Fade-in + fade-out requested longer than the clip itself (a normal,
+    // reachable UI interaction: dragging both fade handles past each
+    // other) must not produce a negative-length "flat" middle section or
+    // any negative gain — proportionally scaled down instead so both fades
+    // still fit exactly within the clip.
+    auto buffer = std::make_shared<AudioSampleBuffer>();
+    buffer->sampleRate = kSampleRate;
+    buffer->channels.assign(1, std::vector<float>(1000, 1.0f));
+
+    AudioClip clip;
+    clip.source = buffer;
+    clip.fadeInSeconds = 1000.0 / kSampleRate;  // requests the entire clip
+    clip.fadeOutSeconds = 1000.0 / kSampleRate;  // requests the entire clip too (sum = 2x the clip length)
+
+    SignalsmithTimeStretch stretch;
+    const auto result = prepareClipBuffer(clip, stretch, nullptr);
+
+    ASSERT_EQ(result->numFrames(), 1000u);
+    for (float sample : result->channels[0]) {
+        EXPECT_GE(sample, 0.0f);
+        EXPECT_LE(sample, 1.0f);
+    }
+    EXPECT_FLOAT_EQ(result->channels[0][0], 0.0f);  // still starts silent
+}
+
+TEST(ClipRendererTest, TrimSelectsSubRegionOfSourceWhenUnwarped) {
+    // Three 1s-long segments at distinct constant levels, so "which region
+    // survived the trim" is directly readable off the output samples.
+    auto buffer = std::make_shared<AudioSampleBuffer>();
+    buffer->sampleRate = kSampleRate;
+    std::vector<float> channel;
+    channel.insert(channel.end(), static_cast<std::size_t>(kSampleRate), 0.1f);  // [0,1s): head, excluded
+    channel.insert(channel.end(), static_cast<std::size_t>(kSampleRate), 0.5f);  // [1s,2s): the trimmed region
+    channel.insert(channel.end(), static_cast<std::size_t>(kSampleRate), 0.9f);  // [2s,3s): tail, excluded
+    buffer->channels.push_back(std::move(channel));
+
+    AudioClip clip;
+    clip.source = buffer;
+    clip.sourceOffsetSeconds = 1.0;
+    clip.sourceLengthSeconds = 1.0;
+
+    SignalsmithTimeStretch stretch;
+    const auto result = prepareClipBuffer(clip, stretch, nullptr);
+
+    ASSERT_EQ(result->numFrames(), static_cast<std::size_t>(kSampleRate));  // exactly the requested 1s
+    EXPECT_FLOAT_EQ(result->channels[0][0], 0.5f);
+    EXPECT_FLOAT_EQ(result->channels[0].back(), 0.5f);
+}
+
+TEST(ClipRendererTest, TrimWithNoLengthPlaysFromOffsetToSourceEnd) {
+    auto buffer = std::make_shared<AudioSampleBuffer>();
+    buffer->sampleRate = kSampleRate;
+    std::vector<float> channel;
+    channel.insert(channel.end(), static_cast<std::size_t>(kSampleRate), 0.1f);
+    channel.insert(channel.end(), static_cast<std::size_t>(0.5 * kSampleRate), 0.5f);
+    buffer->channels.push_back(std::move(channel));
+
+    AudioClip clip;
+    clip.source = buffer;
+    clip.sourceOffsetSeconds = 1.0;  // sourceLengthSeconds left unset: play to source's own end
+
+    SignalsmithTimeStretch stretch;
+    const auto result = prepareClipBuffer(clip, stretch, nullptr);
+
+    ASSERT_EQ(result->numFrames(), static_cast<std::size_t>(0.5 * kSampleRate));
+    EXPECT_FLOAT_EQ(result->channels[0][0], 0.5f);
+    EXPECT_FLOAT_EQ(result->channels[0].back(), 0.5f);
+}
+
+TEST(ClipRendererTest, WarpedTrimAppliesWarpMappingRelativeToTrimStartNotSourceStart) {
+    // Clip-local audio-time 0 must be the trim's own start, not source
+    // frame 0 — otherwise warp markers edited against a trimmed clip would
+    // silently apply to the wrong region whenever the trim's offset isn't
+    // 0. A burst sits at source-absolute 1.5s; with a 1.0s trim offset its
+    // clip-local time is 0.5s. A second burst at source-absolute 0.2s
+    // (inside the trimmed-away head) must never reach the output at all.
+    TempoMap tempoMap;
+    tempoMap.movePoint(0, TempoPoint{0.0, 120.0, daw::core::tempo::TempoCurveType::Jump});  // 1 beat = 0.5s
+
+    auto buffer = std::make_shared<AudioSampleBuffer>();
+    buffer->sampleRate = kSampleRate;
+    constexpr double kTotalSeconds = 3.0;
+    const auto totalFrames = static_cast<std::size_t>(kTotalSeconds * kSampleRate);
+    const auto burstFrames = static_cast<std::size_t>(0.008 * kSampleRate);
+    std::vector<float> channel(totalFrames, 0.0f);
+    for (double t : {0.2, 1.5}) {
+        const auto start = static_cast<std::size_t>(t * kSampleRate);
+        for (std::size_t i = start; i < std::min(start + burstFrames, totalFrames); ++i) {
+            channel[i] = 1.0f;
+        }
+    }
+    buffer->channels.push_back(std::move(channel));
+
+    AudioClip clip;
+    clip.source = buffer;
+    clip.sourceOffsetSeconds = 1.0;  // clip-local 0.0 == source-absolute 1.0s
+    clip.warpEnabled = true;
+    // Clip-local marker at 0.5s (== source-absolute 1.5s, where the second
+    // burst sits) maps to beat 1, i.e. project second 0.5 at 120 BPM.
+    clip.warpMarkers.moveMarker(1, WarpMarker{0.5, 1.0});
+
+    SignalsmithTimeStretch stretch;
+    const auto result = prepareClipBuffer(clip, stretch, &tempoMap);
+
+    // findOnsetAfter returns the *first* onset from the very start of the
+    // output: if it landed near 0.5s (not earlier), that alone proves the
+    // excluded-head burst (source-absolute 0.2s, before the trim) produced
+    // no earlier onset of its own.
+    const double onset = findOnsetAfter(result->channels[0], 0.0, kSampleRate, 0.5f);
+    ASSERT_GE(onset, 0.0) << "no transient found in the rendered output";
+    EXPECT_NEAR(onset, 0.5, 0.005);
+}
+
+TEST(ClipRendererTest, WarpedTrimTailNeverLeaksAudioFromPastTheTrimmedRegion) {
+    // The stretch algorithm needs lookahead beyond a render's own end
+    // (readPaddedOrDirect's zero-padding, see clip_renderer.cpp); that
+    // lookahead boundary must be the *trim's* own end, not
+    // clip.source->numFrames() — otherwise a clip trimmed shorter than its
+    // source would leak real (and, in this test, wildly different) audio
+    // from past the trim into its own tail.
+    TempoMap tempoMap;
+    tempoMap.movePoint(0, TempoPoint{0.0, 60.0, daw::core::tempo::TempoCurveType::Jump});  // matches default 1:1 markers
+
+    auto trimmedTone = makeSineBuffer(440.0, 1.0);
+    auto forbiddenTail = makeSineBuffer(4000.0, 2.0);
+    auto buffer = std::make_shared<AudioSampleBuffer>();
+    buffer->sampleRate = kSampleRate;
+    std::vector<float> channel = trimmedTone->channels[0];
+    channel.insert(channel.end(), forbiddenTail->channels[0].begin(), forbiddenTail->channels[0].end());
+    buffer->channels.push_back(std::move(channel));
+
+    AudioClip clip;
+    clip.source = buffer;
+    clip.sourceLengthSeconds = 1.0;  // trims away the 4000Hz region entirely
+    clip.warpEnabled = true;
+
+    SignalsmithTimeStretch stretch;
+    const auto result = prepareClipBuffer(clip, stretch, &tempoMap);
+
+    ASSERT_NEAR(static_cast<double>(result->numFrames()) / kSampleRate, 1.0, 0.05);
+    const double tailFrequency =
+        dominantFrequency(result->channels[0], kSampleRate, static_cast<double>(result->numFrames()) / kSampleRate - 0.15, 0.1);
+    EXPECT_NEAR(tailFrequency, 440.0, 30.0) << "tail reads closer to the forbidden 4000Hz region than to the trimmed 440Hz tone";
+}
+
 }  // namespace
 }  // namespace daw::dsp::clip

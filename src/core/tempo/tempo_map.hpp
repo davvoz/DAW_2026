@@ -45,6 +45,13 @@ public:
     [[nodiscard]] double beatToSeconds(double beatPosition) const;
     [[nodiscard]] double secondsToBeat(double seconds) const;
 
+    // Instantaneous tempo at `beatPosition`: the enclosing segment's own bpm
+    // for a Jump curve, or the linearly-interpolated bpm for a Ramp curve
+    // (same slope math as beatToSeconds's own segmentSeconds). Extrapolates
+    // at the first/last point's bpm outside the map's own range, same
+    // convention as beatToSeconds/secondsToBeat.
+    [[nodiscard]] double bpmAtBeat(double beatPosition) const;
+
 private:
     void sortPoints();
 

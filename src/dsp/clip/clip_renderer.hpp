@@ -14,9 +14,16 @@ namespace daw::dsp::clip {
 // to a fixed instant of project time, so the audio thread never needs to
 // touch a WarpMarkerTrack, a TempoMap, or ITimeStretchAlgorithm.
 //
-// - If `clip.warpEnabled` is false: returns `clip.source` unchanged (no
-//   stretching needed) — cheap, no allocation, no copy.
-// - If `clip.warpEnabled` is true: time-stretches the source through
+// - `clip.sourceOffsetSeconds`/`sourceLengthSeconds` (checked first, always
+//   applied): select the sub-region of `clip.source` actually played.
+//   Clip-local audio-time 0 — what warpMarkers/loopRegion below and
+//   fadeInSeconds/fadeOutSeconds above are all expressed against — is
+//   always this trim's own start, never `clip.source`'s. An untrimmed clip
+//   (the default: offset 0.0, length unset) costs nothing extra.
+// - If `clip.warpEnabled` is false: returns `clip.source` unchanged when
+//   untrimmed (no allocation, no copy) or the trimmed slice otherwise.
+// - If `clip.warpEnabled` is true: time-stretches the (possibly trimmed)
+//   source through
 //   `stretchAlgorithm` so the clip's own beats (per `clip.warpMarkers`)
 //   land on the project's beats (per `tempoMap`), using the algorithm's
 //   seek()/process()/finish() streaming lifecycle (see
@@ -39,6 +46,9 @@ namespace daw::dsp::clip {
 //   to an in-memory buffer, never per-block" contract. Never shortens the
 //   loop to fit a crossfade: if the full crossfade length isn't available,
 //   plays a hard cut at the seam instead (see clip_renderer.cpp).
+// - If `clip.fadeInSeconds`/`fadeOutSeconds` are set (checked last, after
+//   warp and loop): bakes a linear amplitude fade envelope into the final
+//   buffer. A no-op (no allocation) when both are 0.0, the default.
 //
 // This function's design went through five Design Review rounds (see
 // ARCHITECTURE.md Fase 9) before landing on the seek()/process()/finish()

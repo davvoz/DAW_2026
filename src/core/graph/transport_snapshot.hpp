@@ -16,12 +16,15 @@ namespace daw::core::graph {
 // unaffected either way.
 //
 // Populated by whoever drives GraphEngine::processBlock() — GraphEngine
-// itself only forwards it. Today that caller (AudioEngine, tools/gui_debug)
-// still passes a default-constructed TransportSnapshot{}, the same
-// documented placeholder status timelinePositionSeconds had before it:
-// wiring a real Transport/TempoMap into these fields remains an explicit
-// future gap (needs a shared ProjectManager, not yet built), not solved by
-// this struct's existence.
+// itself only forwards it. AudioEngine (the only caller in the real
+// playback path) fills positionSeconds/positionQuarterNotes/
+// musicalPositionValid from its real Transport + TempoMap, and
+// tempoBpm/tempoValid/timeSigNumerator/timeSigDenominator/timeSigValid from
+// that same TempoMap and a sibling TimeSignatureMap, every block — see
+// AudioEngine::onAudioBlock(). isPlaying/isLooping/isRecording and the loop
+// bounds remain unpopulated placeholders (always their default value): no
+// node reads them yet, so wiring them has been left for whenever one does.
+// tools/gui_debug still passes a default-constructed TransportSnapshot{}.
 struct TransportSnapshot {
     std::int64_t positionSamples{0};
     double positionSeconds{0.0};

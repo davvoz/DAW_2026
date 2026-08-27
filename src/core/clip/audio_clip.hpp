@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 
 #include "core/clip/audio_sample_buffer.hpp"
 #include "core/looping/loop_region.hpp"
@@ -33,11 +34,32 @@ struct AudioClip {
     std::shared_ptr<const AudioSampleBuffer> source;
     double startPositionSeconds{0.0};
 
+    // Selects a sub-region of `source` to actually play, in source's own
+    // native seconds (source frame 0 == 0.0, unaffected by any trim already
+    // applied) — the everyday edit of dragging a region's edges in any DAW.
+    // sourceOffsetSeconds is where playback starts within source;
+    // sourceLengthSeconds is how much of it to use (nullopt, the default,
+    // means "to source's own end" — an untrimmed clip). Clip-local time 0 —
+    // what warpMarkers/loopRegion below are expressed against — is always
+    // this trim's own start, never source's, so trimming never requires
+    // re-editing existing warp markers or loop points.
+    double sourceOffsetSeconds{0.0};
+    std::optional<double> sourceLengthSeconds{};
+
     bool warpEnabled{false};
     daw::core::warping::WarpMarkerTrack warpMarkers;
 
     bool loopEnabled{false};
     daw::core::looping::LoopRegion loopRegion{};
+
+    // Linear amplitude fade applied to the final rendered buffer (after
+    // warp and loop baking, see dsp/clip/clip_renderer.hpp), in seconds of
+    // project time. 0.0 (the default) means no fade — a no-op that costs
+    // nothing extra in prepareClipBuffer(). Baked offline like every other
+    // clip property so far, not a live graph parameter: ClipPlayerNode
+    // stays a simple linear read (see decisione 2 di Fase 9).
+    double fadeInSeconds{0.0};
+    double fadeOutSeconds{0.0};
 };
 
 }  // namespace daw::core::clip

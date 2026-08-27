@@ -121,4 +121,35 @@ double TempoMap::secondsToBeat(double seconds) const {
     return last.beatPosition + (seconds - accumSeconds) * last.bpm / 60.0;
 }
 
+double TempoMap::bpmAtBeat(double beatPosition) const {
+    const TempoPoint& p0 = points_.front();
+    if (beatPosition <= p0.beatPosition) {
+        return p0.bpm;
+    }
+
+    for (std::size_t i = 0; i + 1 < points_.size(); ++i) {
+        const TempoPoint& a = points_[i];
+        const TempoPoint& b = points_[i + 1];
+        // Strict '<', not '<=': a point's own bpm takes effect starting
+        // exactly at its own beatPosition (a Jump *at* beat 4 means the new
+        // tempo is already in effect at beat 4, not the old one ending) —
+        // landing exactly on `b` falls through to the next iteration, where
+        // `b` becomes `a` and its own bpm is returned by that branch (or by
+        // the final points_.back().bpm fallback if `b` is the last point).
+        if (beatPosition < b.beatPosition) {
+            if (a.curveToNext == TempoCurveType::Jump) {
+                return a.bpm;
+            }
+            const double fullSpan = b.beatPosition - a.beatPosition;
+            if (fullSpan <= 0.0) {
+                return a.bpm;
+            }
+            const double slope = (b.bpm - a.bpm) / fullSpan;
+            return a.bpm + slope * (beatPosition - a.beatPosition);
+        }
+    }
+
+    return points_.back().bpm;
+}
+
 }  // namespace daw::core::tempo

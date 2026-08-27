@@ -60,6 +60,14 @@ void TimeSignatureMap::removePoint(std::size_t index) {
     points_.erase(points_.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
+void TimeSignatureMap::movePoint(std::size_t index, TimeSignaturePoint newPosition) {
+    if (index >= points_.size()) {
+        return;
+    }
+    points_[index] = newPosition;
+    sortPoints();
+}
+
 MusicalPosition TimeSignatureMap::beatToMusicalPosition(double beatPosition) const {
     const TimeSignaturePoint& p0 = points_.front();
     const double beatAtP0 = static_cast<double>(p0.barIndex) * p0.beatsPerBar();
@@ -109,6 +117,18 @@ MusicalPosition TimeSignatureMap::beatToMusicalPosition(double beatPosition) con
         ++finalBar;
     }
     return MusicalPosition{finalBar, beatIndex, tick};
+}
+
+TimeSignaturePoint TimeSignatureMap::signatureAtBeat(double beatPosition) const {
+    const MusicalPosition pos = beatToMusicalPosition(beatPosition);
+    const TimeSignaturePoint* governing = &points_.front();
+    for (const auto& p : points_) {
+        if (p.barIndex > pos.bar) {
+            break;
+        }
+        governing = &p;
+    }
+    return *governing;
 }
 
 double TimeSignatureMap::musicalPositionToBeat(const MusicalPosition& position) const {

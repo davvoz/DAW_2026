@@ -26,6 +26,18 @@ struct MidiClip {
     std::vector<MidiNoteEvent> notes;    // must stay sorted by startBeat
     std::vector<MidiCcEvent> ccEvents;   // must stay sorted by beat
 
+    // Overrides the clip's own length past what its content alone implies
+    // (nullopt, the default, means "exactly as long as its notes/loop
+    // region" — see midiClipDurationBeats() in the Arrangement view). Same
+    // optional-override convention as AudioClip::sourceLengthSeconds: set
+    // when the user explicitly drags the clip's right edge on the timeline.
+    // A value shorter than the content silences any note starting at or
+    // after it (see MidiClipPlayerNode::process()) without deleting it —
+    // trimming back out reveals it again, non-destructive the same way
+    // audio trim is. A value longer than the content just adds trailing
+    // silence.
+    std::optional<double> lengthBeats{};
+
     bool loopEnabled{false};
     daw::core::looping::LoopRegion loopRegion{};
 };

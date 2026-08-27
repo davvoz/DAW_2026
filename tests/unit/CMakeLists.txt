@@ -23,6 +23,8 @@ add_executable(daw_unit_tests
   application/audio_engine_test.cpp
   application/graph_engine_test.cpp
   application/mixer_test.cpp
+  application/track_builder_test.cpp
+  application/project_builder_test.cpp
   dsp/spectral/fft_test.cpp
   dsp/warping/onset_detector_test.cpp
   dsp/warping/bpm_estimator_test.cpp
@@ -31,6 +33,7 @@ add_executable(daw_unit_tests
   dsp/metronome/click_synth_test.cpp
   dsp/clip/clip_renderer_test.cpp
   dsp/clip/warp_render_plan_test.cpp
+  dsp/resampling/linear_resampler_test.cpp
   dsp/midi/simple_synth_voice_test.cpp
   gui/pianoroll/piano_roll_grid_test.cpp
   gui/waveform_editor/waveform_columns_test.cpp
@@ -47,6 +50,7 @@ target_link_libraries(daw_unit_tests PRIVATE
   daw_core_timeline
   daw_core_transport
   daw_core_clip
+  daw_core_project
   daw_core_midi
   daw_dsp_clip
   daw_dsp_clip_plan
@@ -62,6 +66,7 @@ target_link_libraries(daw_unit_tests PRIVATE
   daw_dsp_timestretch
   daw_dsp_looping
   daw_dsp_metronome
+  daw_dsp_resampling
   daw_application
   GTest::gtest_main
   daw_warnings

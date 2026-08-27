@@ -166,6 +166,39 @@ TEST(MidiClipPlayerNodeTest, LoopEnabledKeepsTheClipAudibleFarBeyondItsOriginalN
     EXPECT_TRUE(hasNonZero) << "looping should keep re-triggering the note far past its single original occurrence";
 }
 
+TEST(MidiClipPlayerNodeTest, LengthBeatsPreventsANoteAtOrAfterItFromEverTriggering) {
+    const double beatsPerSample = (kTempoBpm / 60.0) / kSampleRate;
+    const auto makeClip = [&](bool setLength) {
+        auto clip = std::make_shared<MidiClip>();
+        clip->notes.push_back(MidiNoteEvent{
+            .pitch = 69, .velocity = 127, .channel = 0, .startBeat = 100 * beatsPerSample, .durationBeats = 50 * beatsPerSample});
+        if (setLength) {
+            clip->lengthBeats = 100 * beatsPerSample;  // note starts exactly at the cutoff
+        }
+        return clip;
+    };
+
+    const auto renderIsEverAudible = [&](bool setLength) {
+        MidiClipPlayerNode node(makeClip(setLength));
+        constexpr int kNumBlocks = 5;
+        for (int b = 0; b < kNumBlocks; ++b) {
+            std::vector<float> out(kNumFrames, -99.0f);
+            std::vector<float*> pointers;
+            AudioBlockContext context = makeContext(out, pointers, makeValidTransport(b * kNumFrames * beatsPerSample));
+            node.process(context);
+            for (float sample : out) {
+                if (sample != 0.0f) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    EXPECT_FALSE(renderIsEverAudible(true)) << "a note starting at/after clip.lengthBeats must never trigger";
+    EXPECT_TRUE(renderIsEverAudible(false)) << "sanity check: the same note plays normally without lengthBeats set";
+}
+
 TEST(MidiClipPlayerNodeTest, FreeRunningFallbackAdvancesAcrossBlocksWhenTransportIsInvalid) {
     constexpr std::uint32_t kBlockFrames = 256;
     constexpr double kFallbackTempoBpm = 120.0;
