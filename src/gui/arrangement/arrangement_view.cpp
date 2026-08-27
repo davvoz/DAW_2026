@@ -237,6 +237,13 @@ void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, Playbac
 
         loopStartSeconds_ = tempoMap.beatToSeconds(loopStartBeats);
         loopEndSeconds_ = tempoMap.beatToSeconds(loopEndBeats);
+        // Loop region is transport state, pushed to the engine directly
+        // (no rebuild involved, see PlaybackEngine::setLoopRegion's own
+        // doc comment) — without this call the engine keeps looping at the
+        // *old* seconds values even though the view's own loop strip
+        // already redrew at the new, grid-correct ones, until the next
+        // unrelated drag on the loop strip happens to call this too.
+        engine.setLoopRegion(loopStartSeconds_, loopEndSeconds_);
         for (std::size_t t = 0; t < tracks.size(); ++t) {
             for (std::size_t i = 0; i < tracks[t].clips.size(); ++i) {
                 tracks[t].clips[i].clip.startPositionSeconds = tempoMap.beatToSeconds(clipBeats[t][i]);
