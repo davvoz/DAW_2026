@@ -28,9 +28,9 @@ namespace daw::gui::arrangement {
 
 using daw::core::clip::AudioClip;
 using daw::core::clip::AudioSampleBuffer;
+using daw::core::graph::NodeId;
 using daw::core::midi::MidiClip;
 using daw::core::project::Project;
-using daw::core::project::Track;
 using daw::core::project::TrackKind;
 using daw::core::tempo::TempoCurveType;
 using daw::core::tempo::TempoMap;
@@ -150,6 +150,7 @@ ArrangementClip makeToneClip(double startPositionSeconds) {
 ArrangementView::ArrangementView() : fileBrowser_(std::filesystem::current_path()) {}
 
 void ArrangementView::draw(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine, TempoMap& tempoMap) {
+    ensureEngineLoaded(engine, tempoMap);
     drawToolbar(tracks, engine, tempoMap);
     ImGui::Separator();
     drawTimeline(tracks, engine, tempoMap);
@@ -163,6 +164,7 @@ void ArrangementView::draw(std::vector<ArrangementTrack>& tracks, PlaybackEngine
     daw::gui::mixer::MixerView mixerView;
     mixerView.draw(engine);
     ImGui::EndChild();
+    syncDirtyTracks(tracks, engine);
 }
 
 void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine, TempoMap& tempoMap) {
@@ -170,8 +172,7 @@ void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, Playbac
         ArrangementTrack track;
         track.name = "Audio " + std::to_string(tracks.size() + 1);
         track.kind = TrackKind::Audio;
-        tracks.push_back(std::move(track));
-        needsRebuild_ = true;
+        tracks.push_back(std::move(track));  // starts dirty (ArrangementTrack's own default) - wired on the next sync
     }
     ImGui::SameLine();
     if (ImGui::Button("+ Traccia MIDI")) {
@@ -179,24 +180,13 @@ void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, Playbac
         track.name = "MIDI " + std::to_string(tracks.size() + 1);
         track.kind = TrackKind::Midi;
         tracks.push_back(std::move(track));
-        needsRebuild_ = true;
     }
-    ImGui::SameLine();
-
-    ImGui::BeginDisabled(!needsRebuild_);
-    if (ImGui::Button("Applica")) {
-        rebuild(tracks, engine, tempoMap);
-    }
-    ImGui::EndDisabled();
     ImGui::SameLine();
 
     if (ImGui::Button(engine.isPlaying() ? "Stop" : "Play")) {
         if (engine.isPlaying()) {
             engine.stop();
         } else {
-            if (needsRebuild_ || !engine.isLoaded()) {
-                rebuild(tracks, engine, tempoMap);
-            }
             engine.play();
         }
     }
@@ -205,6 +195,9 @@ void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, Playbac
     if (ImGui::Checkbox("Loop", &loopEnabled_)) {
         engine.setLoopEnabled(loopEnabled_);
     }
+    ImGui::SameLine();
+
+    ImGui::Checkbox("Snap", &snapToGridEnabled_);
     ImGui::SameLine();
 
     ImGui::SetNextItemWidth(120.0f);
@@ -218,8 +211,42 @@ void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, Playbac
     float bpm = static_cast<float>(tempoMap.point(0).bpm);
     ImGui::SetNextItemWidth(100.0f);
     if (ImGui::SliderFloat("BPM", &bpm, 40.0f, 220.0f)) {
+        // MIDI clips are placed in beats (startPositionBeats), so they
+        // already track the grid automatically as tempoMap changes. Audio
+        // clips are placed in absolute seconds (see AudioClip's own
+        // comment on startPositionSeconds) — with nothing done here they'd
+        // stay put in time while the bar/beat grid moves under them.
+        // Reproject every audio clip's position (and the loop region, same
+        // seconds-based placement) from its beat position under the *old*
+        // tempo to seconds under the *new* one, so everything stays on the
+        // same beat of the grid when the tempo changes — this is purely
+        // about *where* a clip sits on the timeline; its internal playback
+        // speed is untouched (still governed by warpEnabled, see
+        // AudioClip's own comment).
+        const double loopStartBeats = tempoMap.secondsToBeat(loopStartSeconds_);
+        const double loopEndBeats = tempoMap.secondsToBeat(loopEndSeconds_);
+        std::vector<std::vector<double>> clipBeats(tracks.size());
+        for (std::size_t t = 0; t < tracks.size(); ++t) {
+            clipBeats[t].reserve(tracks[t].clips.size());
+            for (const auto& arrangementClip : tracks[t].clips) {
+                clipBeats[t].push_back(tempoMap.secondsToBeat(arrangementClip.clip.startPositionSeconds));
+            }
+        }
+
         tempoMap.movePoint(0, TempoPoint{tempoMap.point(0).beatPosition, bpm, tempoMap.point(0).curveToNext});
-        needsRebuild_ = true;
+
+        loopStartSeconds_ = tempoMap.beatToSeconds(loopStartBeats);
+        loopEndSeconds_ = tempoMap.beatToSeconds(loopEndBeats);
+        for (std::size_t t = 0; t < tracks.size(); ++t) {
+            for (std::size_t i = 0; i < tracks[t].clips.size(); ++i) {
+                tracks[t].clips[i].clip.startPositionSeconds = tempoMap.beatToSeconds(clipBeats[t][i]);
+            }
+            // Every audio clip's position just moved (see above) and warped
+            // clips also re-render against the new tempo (see
+            // dsp::clip::prepareClipBuffer) — every track needs a resync,
+            // not just ones with a clip whose value literally changed here.
+            tracks[t].dirty = true;
+        }
     }
     ImGui::SameLine();
 
@@ -275,7 +302,11 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         ImGui::SetNextItemWidth(kHeaderWidth - 16.0f);
         if (ImGui::InputText("##name", nameBuffer, sizeof(nameBuffer))) {
             track.name = nameBuffer;
-            needsRebuild_ = true;
+            // Not marked dirty: Mixer has no renameChannel() (its own
+            // channel name is set once, at addTrack() time), so a resync
+            // here would churn every clip node in the track for no audible
+            // effect — the Mixer view's channel label is a known, accepted
+            // stale-until-next-full-load gap, not something this pass fixes.
         }
         ImGui::TextDisabled("%s", track.kind == TrackKind::Audio ? "Audio" : "MIDI");
         ImGui::SameLine();
@@ -288,7 +319,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                                                                  : track.clips.back().clip.startPositionSeconds +
                                                                        clipDurationSeconds(track.clips.back().clip);
                     track.clips.push_back(makeClipFromFile(path, lastEnd));
-                    needsRebuild_ = true;
+                    track.dirty = true;
                 }
             }
             ImGui::SameLine();
@@ -297,7 +328,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                                                              : track.clips.back().clip.startPositionSeconds +
                                                                    clipDurationSeconds(track.clips.back().clip);
                 track.clips.push_back(makeToneClip(lastEnd));
-                needsRebuild_ = true;
+                track.dirty = true;
             }
         } else {
             if (ImGui::SmallButton("+Clip")) {
@@ -309,7 +340,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                 newClip.clip.name = "Clip " + std::to_string(track.midiClips.size() + 1);
                 newClip.clip.startPositionBeats = lastEnd;
                 track.midiClips.push_back(std::move(newClip));
-                needsRebuild_ = true;
+                track.dirty = true;
             }
         }
         ImGui::SameLine();
@@ -344,6 +375,28 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const float rulerTopY = originScreen.y + kLoopStripHeight;
 
+    // Snaps to the nearest grid line, where the grid resolution is the
+    // denominator-note of whichever time signature governs the position
+    // being snapped (4/4 -> quarter note, 6/8 -> eighth note, etc.) rather
+    // than a fixed quarter note, so the grid actually follows the bar/beat
+    // signature the ruler is drawn against (see the bar/beat grid loop
+    // below). When snapToGridEnabled_ is on; a no-op otherwise. Used by
+    // every interactive placement below: clip move/trim, loop region
+    // create/move/resize, double-click clip creation.
+    const auto gridResolutionBeatsAt = [&](double beats) {
+        return 4.0 / static_cast<double>(timeSignatureMap_.signatureAtBeat(beats).denominator);
+    };
+    const auto snapSeconds = [&](double seconds) {
+        if (!snapToGridEnabled_) {
+            return seconds;
+        }
+        const double beats = tempoMap.secondsToBeat(seconds);
+        return tempoMap.beatToSeconds(WarpMarkerTrack::snapToGrid(beats, gridResolutionBeatsAt(beats)));
+    };
+    const auto snapBeats = [&](double beats) {
+        return snapToGridEnabled_ ? WarpMarkerTrack::snapToGrid(beats, gridResolutionBeatsAt(beats)) : beats;
+    };
+
     // --- Loop strip: click-drag to define/move/resize the loop region,
     // right-click to clear it. Mirrors the clip trim/move interactions
     // below (edge handles vs. body vs. empty-space), just for the one loop
@@ -370,7 +423,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                 state.mode = LoopDragState::Mode::Move;
             } else {
                 state.mode = LoopDragState::Mode::Create;
-                state.anchorSeconds = std::max(0.0, static_cast<double>(loopStripMouseX) / pixelsPerSecond_);
+                state.anchorSeconds = snapSeconds(std::max(0.0, static_cast<double>(loopStripMouseX) / pixelsPerSecond_));
             }
             loopDrag_ = state;
         }
@@ -379,25 +432,26 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                 static_cast<double>(ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x) / pixelsPerSecond_;
             switch (loopDrag_->mode) {
                 case LoopDragState::Mode::Create: {
-                    const double seconds = std::max(0.0, static_cast<double>(loopStripMouseX) / pixelsPerSecond_);
+                    const double seconds = snapSeconds(std::max(0.0, static_cast<double>(loopStripMouseX) / pixelsPerSecond_));
                     loopStartSeconds_ = std::min(loopDrag_->anchorSeconds, seconds);
                     loopEndSeconds_ = std::max(loopDrag_->anchorSeconds, seconds);
                     break;
                 }
                 case LoopDragState::Mode::Move: {
                     const double length = loopDrag_->endSecondsAtDragBegin - loopDrag_->startSecondsAtDragBegin;
-                    loopStartSeconds_ = std::max(0.0, loopDrag_->startSecondsAtDragBegin + deltaSeconds);
+                    loopStartSeconds_ = std::max(0.0, snapSeconds(loopDrag_->startSecondsAtDragBegin + deltaSeconds));
                     loopEndSeconds_ = loopStartSeconds_ + length;
                     break;
                 }
                 case LoopDragState::Mode::ResizeStart: {
                     const double maxStart = loopDrag_->endSecondsAtDragBegin - kMinLoopLengthSeconds;
-                    loopStartSeconds_ = std::clamp(loopDrag_->startSecondsAtDragBegin + deltaSeconds, 0.0, maxStart);
+                    loopStartSeconds_ =
+                        std::clamp(snapSeconds(loopDrag_->startSecondsAtDragBegin + deltaSeconds), 0.0, maxStart);
                     break;
                 }
                 case LoopDragState::Mode::ResizeEnd: {
                     const double minEnd = loopDrag_->startSecondsAtDragBegin + kMinLoopLengthSeconds;
-                    loopEndSeconds_ = std::max(loopDrag_->endSecondsAtDragBegin + deltaSeconds, minEnd);
+                    loopEndSeconds_ = std::max(snapSeconds(loopDrag_->endSecondsAtDragBegin + deltaSeconds), minEnd);
                     break;
                 }
             }
@@ -499,19 +553,19 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
 
         if (laneDoubleClicked) {
             const float localX = ImGui::GetIO().MousePos.x - laneOrigin.x;
-            const double clickedSeconds = std::max(0.0, static_cast<double>(localX) / pixelsPerSecond_);
+            const double clickedSeconds = snapSeconds(std::max(0.0, static_cast<double>(localX) / pixelsPerSecond_));
             if (track.kind == TrackKind::Audio) {
                 const std::string path = daw::gui::common::openWavFileDialog();
                 if (!path.empty()) {
                     track.clips.push_back(makeClipFromFile(path, clickedSeconds));
-                    needsRebuild_ = true;
+                    track.dirty = true;
                 }
             } else {
                 ArrangementMidiClip newClip;
                 newClip.clip.name = "Clip " + std::to_string(track.midiClips.size() + 1);
                 newClip.clip.startPositionBeats = tempoMap.secondsToBeat(clickedSeconds);
                 track.midiClips.push_back(std::move(newClip));
-                needsRebuild_ = true;
+                track.dirty = true;
             }
         }
 
@@ -555,7 +609,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     if (ImGui::IsItemDeactivated() && drag_.has_value() && drag_->trackIndex == t && drag_->clipIndex == c) {
                         const float deltaX = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x;
                         if (std::abs(deltaX) > kDragClickThresholdPixels) {
-                            needsRebuild_ = true;
+                            track.dirty = true;
                         }
                         ImGui::ResetMouseDragDelta(ImGuiMouseButton_Left);
                         drag_.reset();
@@ -580,6 +634,8 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     // the source's own bounds.
                     double deltaSeconds = static_cast<double>(ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x) /
                                            pixelsPerSecond_;
+                    deltaSeconds = snapSeconds(drag_->startPositionAtDragBeginSeconds + deltaSeconds) -
+                                    drag_->startPositionAtDragBeginSeconds;
                     deltaSeconds = std::max(deltaSeconds, -drag_->sourceOffsetAtDragBeginSeconds);
                     deltaSeconds = std::max(deltaSeconds, -drag_->startPositionAtDragBeginSeconds);
                     deltaSeconds = std::min(deltaSeconds, drag_->lengthAtDragBeginSeconds - kMinClipSeconds);
@@ -601,8 +657,9 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                 }
                 if (isDraggingThisClipAs(DragState::Mode::Move) && ImGui::IsItemActive()) {
                     const float deltaX = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x;
-                    clip.startPositionSeconds = std::max(
-                        0.0, drag_->startPositionAtDragBeginSeconds + static_cast<double>(deltaX) / pixelsPerSecond_);
+                    const double rawStart =
+                        drag_->startPositionAtDragBeginSeconds + static_cast<double>(deltaX) / pixelsPerSecond_;
+                    clip.startPositionSeconds = std::max(0.0, snapSeconds(rawStart));
                 }
                 endDragIfDeactivated();
                 if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
@@ -623,8 +680,9 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                         static_cast<double>(ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x) / pixelsPerSecond_;
                     const double available =
                         std::max(kMinClipSeconds, sourceDurationTotal - drag_->sourceOffsetAtDragBeginSeconds);
-                    clip.sourceLengthSeconds =
-                        std::clamp(drag_->lengthAtDragBeginSeconds + deltaSeconds, kMinClipSeconds, available);
+                    const double rawLength = drag_->lengthAtDragBeginSeconds + deltaSeconds;
+                    const double snappedLength = snapSeconds(clip.startPositionSeconds + rawLength) - clip.startPositionSeconds;
+                    clip.sourceLengthSeconds = std::clamp(snappedLength, kMinClipSeconds, available);
                 }
                 endDragIfDeactivated();
                 if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
@@ -687,7 +745,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     if (ImGui::IsItemDeactivated() && drag_.has_value() && drag_->trackIndex == t && drag_->clipIndex == c) {
                         const float deltaX = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x;
                         if (std::abs(deltaX) > kDragClickThresholdPixels) {
-                            needsRebuild_ = true;
+                            track.dirty = true;
                         }
                         ImGui::ResetMouseDragDelta(ImGuiMouseButton_Left);
                         drag_.reset();
@@ -705,7 +763,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     const float deltaX = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x;
                     const double newSeconds = std::max(
                         0.0, drag_->startPositionAtDragBeginSeconds + static_cast<double>(deltaX) / pixelsPerSecond_);
-                    clip.startPositionBeats = tempoMap.secondsToBeat(newSeconds);
+                    clip.startPositionBeats = snapBeats(tempoMap.secondsToBeat(newSeconds));
                 }
                 endDragIfDeactivated();
                 if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
@@ -730,7 +788,8 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     const double endSecondsAtDragBegin =
                         tempoMap.beatToSeconds(clip.startPositionBeats + drag_->lengthAtDragBeginBeats);
                     const double newEndSeconds = endSecondsAtDragBegin + deltaSeconds;
-                    const double newLengthBeats = tempoMap.secondsToBeat(newEndSeconds) - clip.startPositionBeats;
+                    const double newLengthBeats =
+                        snapBeats(tempoMap.secondsToBeat(newEndSeconds)) - clip.startPositionBeats;
                     clip.lengthBeats = std::max(kMinClipBeats, newLengthBeats);
                 }
                 endDragIfDeactivated();
@@ -811,28 +870,54 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
 
     ImGui::EndChild();  // arrangement_body
 
+    // Removal disconnects from the running engine and commits immediately,
+    // right here — unlike every other edit in this view, it does not go
+    // through syncDirtyTracks()'s throttle (see that method's own comment):
+    // the clip/track object (and the wiredNode/wiredChannel identifying
+    // what to disconnect) is about to be erased, so there is no "next sync
+    // pass" that could still reach it, and waiting out the throttle would
+    // mean a deleted clip stays audible for up to kSyncThrottleSeconds
+    // after the user asked to remove it.
     if (audioClipToRemove.has_value()) {
-        auto& clips = tracks[audioClipToRemove->first].clips;
-        clips.erase(clips.begin() + static_cast<std::ptrdiff_t>(audioClipToRemove->second));
+        ArrangementTrack& track = tracks[audioClipToRemove->first];
+        ArrangementClip& removedClip = track.clips[audioClipToRemove->second];
+        if (track.wiredChannel.has_value() && removedClip.wiredNode.has_value()) {
+            engine.removeClipNode(*track.wiredChannel, *removedClip.wiredNode);
+            if (!engine.commitGraphChanges()) {
+                statusMessage_ = "Errore: " + engine.lastError();
+            }
+        }
+        track.clips.erase(track.clips.begin() + static_cast<std::ptrdiff_t>(audioClipToRemove->second));
         if (selection_.has_value() && selection_->trackIndex == audioClipToRemove->first) {
             selection_.reset();
         }
-        needsRebuild_ = true;
     }
     if (midiClipToRemove.has_value()) {
-        auto& clips = tracks[midiClipToRemove->first].midiClips;
-        clips.erase(clips.begin() + static_cast<std::ptrdiff_t>(midiClipToRemove->second));
+        ArrangementTrack& track = tracks[midiClipToRemove->first];
+        ArrangementMidiClip& removedClip = track.midiClips[midiClipToRemove->second];
+        if (track.wiredChannel.has_value() && removedClip.wiredNode.has_value()) {
+            engine.removeClipNode(*track.wiredChannel, *removedClip.wiredNode);
+            if (!engine.commitGraphChanges()) {
+                statusMessage_ = "Errore: " + engine.lastError();
+            }
+        }
+        track.midiClips.erase(track.midiClips.begin() + static_cast<std::ptrdiff_t>(midiClipToRemove->second));
         if (selection_.has_value() && selection_->trackIndex == midiClipToRemove->first) {
             selection_.reset();
         }
-        needsRebuild_ = true;
     }
     if (trackToRemove.has_value()) {
+        ArrangementTrack& track = tracks[*trackToRemove];
+        if (track.wiredChannel.has_value()) {
+            engine.removeTrack(*track.wiredChannel);
+            if (!engine.commitGraphChanges()) {
+                statusMessage_ = "Errore: " + engine.lastError();
+            }
+        }
         tracks.erase(tracks.begin() + static_cast<std::ptrdiff_t>(*trackToRemove));
         if (selection_.has_value() && selection_->trackIndex == *trackToRemove) {
             selection_.reset();
         }
-        needsRebuild_ = true;
     }
 }
 
@@ -851,7 +936,7 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
 
     // Conservative: see this class's own doc comment for why every open
     // frame is assumed dirty rather than trying to detect real edits.
-    needsRebuild_ = true;
+    track.dirty = true;
 
     const bool selectionChanged = lastSyncedSelection_ != selection_;
     lastSyncedSelection_ = selection_;
@@ -1013,40 +1098,69 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
     }
 }
 
-void ArrangementView::rebuild(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine, const TempoMap& tempoMap) {
-    const bool wasPlaying = engine.isPlaying();
-    const double resumeSeconds = static_cast<double>(engine.playheadFrames()) / engine.sampleRate();
-
-    Project project;
-    project.name = "Arrangement";
-    for (const auto& track : tracks) {
-        Track domainTrack;
-        domainTrack.name = track.name;
-        domainTrack.kind = track.kind;
-        domainTrack.numChannels = track.numChannels;
-        for (const auto& arrangementClip : track.clips) {
-            domainTrack.clips.push_back(arrangementClip.clip);
-        }
-        for (const auto& arrangementMidiClip : track.midiClips) {
-            domainTrack.midiClips.push_back(arrangementMidiClip.clip);
-        }
-        project.tracks.push_back(std::move(domainTrack));
+void ArrangementView::ensureEngineLoaded(PlaybackEngine& engine, const TempoMap& tempoMap) {
+    if (engine.isLoaded()) {
+        return;
     }
-
-    if (engine.loadProject(project, tempoMap, timeSignatureMap_)) {
-        statusMessage_ = "Applicato: " + std::to_string(project.tracks.size()) + " tracce.";
-        needsRebuild_ = false;
-        // loadProject() always builds a fresh AudioEngine (see
-        // PlaybackEngine's own doc comment), which resets loop state to
-        // disabled/empty — re-apply this view's own loop region/enabled
-        // state so a rebuild doesn't silently drop looping, same reasoning
-        // as re-applying seek()+play() below to resume playback.
+    // Deliberately empty: real tracks/clips always arrive afterward through
+    // syncDirtyTracks()'s incremental calls (every ArrangementTrack starts
+    // dirty, so the very next sync pass wires in whatever already exists in
+    // `tracks` at startup) — see this class's own doc comment for why
+    // there is only ever this one wiring path.
+    const Project empty{.name = "Arrangement", .tracks = {}};
+    if (engine.loadProject(empty, tempoMap, timeSignatureMap_)) {
+        // A freshly opened AudioEngine always starts with loop state
+        // disabled/empty (see PlaybackEngine::loadProject()'s own doc
+        // comment) — reapply this view's own state so it isn't silently
+        // dropped the one time this actually runs.
         engine.setLoopRegion(loopStartSeconds_, loopEndSeconds_);
         engine.setLoopEnabled(loopEnabled_);
-        if (wasPlaying) {
-            engine.seek(resumeSeconds);
-            engine.play();
+    } else {
+        statusMessage_ = "Errore: " + engine.lastError();
+    }
+}
+
+void ArrangementView::syncDirtyTracks(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine) {
+    const double now = ImGui::GetTime();
+    if (now - lastSyncSeconds_ < kSyncThrottleSeconds) {
+        return;
+    }
+    bool anySynced = false;
+    for (ArrangementTrack& track : tracks) {
+        if (!track.dirty) {
+            continue;
         }
+        if (!track.wiredChannel.has_value()) {
+            track.wiredChannel = engine.addTrack(track.kind, track.numChannels, track.name);
+        }
+        // Unconditionally retires and re-adds every clip in this track —
+        // see ArrangementTrack::dirty's own comment for why this (rather
+        // than a precise per-clip diff) is the correct-by-construction
+        // choice here.
+        if (track.kind == TrackKind::Audio) {
+            for (ArrangementClip& clip : track.clips) {
+                if (clip.wiredNode.has_value()) {
+                    engine.removeClipNode(*track.wiredChannel, *clip.wiredNode);
+                }
+                clip.wiredNode = engine.addAudioClipNode(*track.wiredChannel, clip.clip);
+            }
+        } else {
+            for (ArrangementMidiClip& clip : track.midiClips) {
+                if (clip.wiredNode.has_value()) {
+                    engine.removeClipNode(*track.wiredChannel, *clip.wiredNode);
+                }
+                clip.wiredNode = engine.addMidiClipNode(*track.wiredChannel, clip.clip);
+            }
+        }
+        track.dirty = false;
+        anySynced = true;
+    }
+    if (!anySynced) {
+        return;
+    }
+    lastSyncSeconds_ = now;
+    if (engine.commitGraphChanges()) {
+        statusMessage_ = "Sincronizzato.";
     } else {
         statusMessage_ = "Errore: " + engine.lastError();
     }
@@ -1072,16 +1186,18 @@ void ArrangementView::pasteClipboard(std::vector<ArrangementTrack>& tracks, cons
 
     if (clipboard_->isMidi) {
         ArrangementMidiClip pasted = clipboard_->midiClip;
+        pasted.wiredNode.reset();  // a pasted clip is a new node, not the copied one's
         pasted.clip.startPositionBeats = tempoMap.secondsToBeat(playheadSeconds);
         targetTrack.midiClips.push_back(std::move(pasted));
         selection_ = Selection{targetTrackIndex, targetTrack.midiClips.size() - 1};
     } else {
         ArrangementClip pasted = clipboard_->audioClip;
+        pasted.wiredNode.reset();
         pasted.clip.startPositionSeconds = playheadSeconds;
         targetTrack.clips.push_back(std::move(pasted));
         selection_ = Selection{targetTrackIndex, targetTrack.clips.size() - 1};
     }
-    needsRebuild_ = true;
+    targetTrack.dirty = true;
     statusMessage_ = "Clip incollata.";
 }
 

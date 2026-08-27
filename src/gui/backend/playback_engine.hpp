@@ -5,7 +5,11 @@
 #include <span>
 #include <string>
 
+#include "core/clip/audio_clip.hpp"
+#include "core/graph/node_id.hpp"
+#include "core/midi/midi_clip.hpp"
 #include "core/project/project.hpp"
+#include "core/routing/mixer_types.hpp"
 
 namespace daw::application {
 class Mixer;
@@ -114,6 +118,62 @@ public:
     // (each post silently dropped, same "stale command" convention as
     // GraphEngine::routeParameterCommand()) if nothing is loaded.
     void postCommands(std::span<const daw::application::SetNodeParameterCommand> commands);
+
+    // --- Live/incremental editing: unlike loadProject(), none of these
+    // tear down or reopen the device — they mutate the already-running
+    // AudioEngine's graph in place (see application::GraphEngine's own "a
+    // node is never destroyed, only disconnected" design). Every call here
+    // only queues up a graph change; nothing is audible until the next
+    // commitGraphChanges(). No-op (returns a default-constructed/false
+    // value) if nothing is loaded yet — same "stale call, not a crash"
+    // convention as postCommands(). Not thread-safe with each other or with
+    // loadProject() — call only from the one thread that already owns this
+    // PlaybackEngine (the GUI thread, same as every other method here).
+
+    // Adds a new track's Mixer channel, routed to the project's master bus,
+    // plus a permanent placeholder node (silent, connected only while the
+    // track has zero real clips) so the channel always has the input its
+    // GainNode requires — see .cpp. `kind`/`numChannels` follow
+    // application::buildTrack()'s own channel-sizing rule (a Midi track's
+    // channel is hard-mono regardless of `numChannels`).
+    [[nodiscard]] daw::core::routing::MixerChannelId addTrack(daw::core::project::TrackKind kind,
+                                                                std::uint32_t numChannels, const std::string& name);
+
+    // Disconnects a track's channel from the master bus in one edge cut —
+    // every node under it (its clips, its placeholder) stops being part of
+    // the graph at the next commitGraphChanges(), without needing to retire
+    // each one individually. `channelId` itself keeps existing (Mixer has
+    // no removeChannel — see Mixer's own doc comment) but should never be
+    // reused by the caller afterward.
+    void removeTrack(daw::core::routing::MixerChannelId channelId);
+
+    // Renders/resamples `clip` exactly like loadProject() already does for
+    // every clip, builds a ClipPlayerNode from the result, and connects it
+    // into `channelId`. Returns the new node's id — the caller is
+    // responsible for remembering it (see ArrangementClip::wiredNode) so a
+    // later edit or removal can pass it back to removeClipNode(). No-op
+    // (returns NodeId{} — never dereferenced as valid by anything, see
+    // GraphEngine::addNode()) if nothing is loaded.
+    [[nodiscard]] daw::core::graph::NodeId addAudioClipNode(daw::core::routing::MixerChannelId channelId,
+                                                              daw::core::clip::AudioClip clip);
+
+    // Same as addAudioClipNode() for a MidiClip — sorts `clip.notes` by
+    // startBeat first (MidiClipPlayerNode's own requirement), same as
+    // loadProject() already does for every MIDI clip.
+    [[nodiscard]] daw::core::graph::NodeId addMidiClipNode(daw::core::routing::MixerChannelId channelId,
+                                                             daw::core::midi::MidiClip clip);
+
+    // Disconnects one previously-added clip node from its channel (see
+    // removeTrack() re: nodes never being freed, only disconnected).
+    void removeClipNode(daw::core::routing::MixerChannelId channelId, daw::core::graph::NodeId node);
+
+    // Publishes every addTrack()/removeTrack()/add*ClipNode()/
+    // removeClipNode() call made since the last commit as one new
+    // GraphSnapshot (one GraphEngine::build() call) — batches a burst of
+    // edits into a single rebuild rather than one per call. Returns false
+    // and sets lastError() on failure (e.g. a channel-count mismatch), same
+    // as loadProject(); any previously published snapshot stays in effect.
+    [[nodiscard]] bool commitGraphChanges();
 
 private:
     void teardown();

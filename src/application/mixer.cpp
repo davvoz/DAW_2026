@@ -101,6 +101,10 @@ MixerSendId Mixer::addSend(MixerChannelId source, MixerBusId destination, float 
 
 NodeId Mixer::channelInput(MixerChannelId id) const { return channels_.at(static_cast<std::uint32_t>(id)).gainNodeId; }
 
+NodeId Mixer::channelOutput(MixerChannelId id) const {
+    return channelOutputNodeId(channels_.at(static_cast<std::uint32_t>(id)));
+}
+
 std::vector<SetNodeParameterCommand> Mixer::setChannelGainDb(MixerChannelId id, float db) {
     channels_.at(static_cast<std::uint32_t>(id)).faderDb = db;
     return recomputeChannelEffectiveGains();

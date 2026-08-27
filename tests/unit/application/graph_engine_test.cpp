@@ -222,5 +222,88 @@ TEST_F(GraphEngineTest, ProcessBlockWritesSilenceBeforeAnyGraphIsBuilt) {
     }
 }
 
+TEST_F(GraphEngineTest, ANodeAddedAndConnectedAfterAnEarlierBuildJoinsTheNextSnapshot) {
+    const NodeId master = engine_.addNode(std::make_unique<GainNode>(1, 1.0f));
+    const NodeId sourceA = engine_.addNode(std::make_unique<ConstantSourceNode>(0.3f));
+    engine_.connect(sourceA, master);
+    engine_.setMaster(master);
+    ASSERT_TRUE(engine_.build());
+    process();
+    for (float sample : output_) {
+        EXPECT_NEAR(sample, 0.3f, 1e-5f);
+    }
+
+    // Added and wired in *after* the graph was already built once (and, in
+    // spirit, already "playing") — exactly what a live "add a clip" edit
+    // needs to do.
+    const NodeId sourceB = engine_.addNode(std::make_unique<ConstantSourceNode>(0.4f));
+    engine_.connect(sourceB, master);
+    ASSERT_TRUE(engine_.build());
+    process();
+    for (float sample : output_) {
+        EXPECT_NEAR(sample, 0.7f, 1e-5f);  // fan-in sum now includes the live-added source
+    }
+}
+
+TEST_F(GraphEngineTest, DisconnectingANodeAndRebuildingRemovesItFromTheNextSnapshotWithoutFreeingIt) {
+    const NodeId master = engine_.addNode(std::make_unique<GainNode>(1, 1.0f));
+    const NodeId keep = engine_.addNode(std::make_unique<ConstantSourceNode>(0.2f));
+    const NodeId removed = engine_.addNode(std::make_unique<ConstantSourceNode>(0.5f));
+    engine_.connect(keep, master);
+    engine_.connect(removed, master);
+    engine_.setMaster(master);
+    ASSERT_TRUE(engine_.build());
+    process();
+    for (float sample : output_) {
+        EXPECT_NEAR(sample, 0.7f, 1e-5f);
+    }
+
+    engine_.disconnect(removed, master);
+    ASSERT_TRUE(engine_.build());
+    process();
+    for (float sample : output_) {
+        EXPECT_NEAR(sample, 0.2f, 1e-5f);  // `removed`'s node is still allocated, just no longer reachable
+    }
+}
+
+TEST_F(GraphEngineTest, AnOrphanedNodeDoesNotCountAgainstTheStepLimit) {
+    // Add and immediately orphan enough nodes to exceed kMaxSteps if they
+    // were still counted — build() must succeed because none of them have a
+    // path to the master (the whole point of reachability-restricted
+    // build(), see its own comment). `keep` gives master a real, permanent
+    // producer so build() never trips the unrelated "needs input" check.
+    const NodeId master = engine_.addNode(std::make_unique<GainNode>(1, 1.0f));
+    const NodeId keep = engine_.addNode(std::make_unique<ConstantSourceNode>(1.0f));
+    engine_.connect(keep, master);
+    engine_.setMaster(master);
+    for (int i = 0; i < 100; ++i) {
+        const NodeId orphan = engine_.addNode(std::make_unique<ConstantSourceNode>(1.0f));
+        engine_.connect(orphan, master);
+        engine_.disconnect(orphan, master);
+    }
+    EXPECT_TRUE(engine_.build()) << engine_.lastErrorMessage();
+}
+
+TEST_F(GraphEngineTest, AddNodePastCapacityIsRejectedCleanlyNotFatal) {
+    // Exhausting the real 65536-node cap in a unit test isn't practical;
+    // this instead documents+exercises the out-of-range-id contract every
+    // caller relies on when capacity IS exhausted, by manufacturing the
+    // same situation addNode() itself falls back to: an id one past the
+    // last real node, fed into connect()/routeParameterCommand()/build()
+    // exactly as addNode() would return it.
+    const NodeId master = engine_.addNode(std::make_unique<GainNode>(1, 1.0f));
+    const NodeId source = engine_.addNode(std::make_unique<ConstantSourceNode>(1.0f));
+    engine_.connect(source, master);
+    engine_.setMaster(master);
+    const auto staleId = static_cast<NodeId>(2);  // one past the two real nodes (indices 0, 1)
+    engine_.connect(staleId, master);              // silently ignored by build()'s bounds check
+    EXPECT_TRUE(engine_.build()) << engine_.lastErrorMessage();
+    engine_.routeParameterCommand(staleId, GainNode::kGainParameter, 0.1f);  // must not crash
+    process();
+    for (float sample : output_) {
+        EXPECT_NEAR(sample, 1.0f, 1e-5f);
+    }
+}
+
 }  // namespace
 }  // namespace daw::application

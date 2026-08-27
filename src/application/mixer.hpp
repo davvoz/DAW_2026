@@ -14,8 +14,12 @@ namespace daw::application {
 // Builds and manages a channel -> bus -> master mixing topology on top of
 // GraphEngine, reusing GainNode/PanNode exclusively (see ARCHITECTURE.md
 // Fase 11) — no new DSP node types. Setup methods (addChannel/addBus/
-// addMasterBus/addSend) mirror GraphEngine's own setup-thread-only
-// contract: call them all before GraphEngine::build().
+// addMasterBus/addSend) mirror GraphEngine's own setup-thread-only contract
+// (see graph_engine.hpp): callable only from the one designated writer
+// thread, but — since GraphEngine grew a live-editing capability — no
+// longer restricted to running only before the first GraphEngine::build();
+// safe to call while the audio thread concurrently processes, as long as a
+// build() follows before the change needs to be audible.
 //
 // Runtime setters (setChannelGainDb/setChannelMute/setChannelSolo/
 // setSendLevelDb) do NOT touch the audio thread themselves —
@@ -59,6 +63,16 @@ public:
     // Where to graph().connect() an upstream source node (e.g. a
     // ClipPlayerNode or Vst3PluginInstance) into this channel.
     [[nodiscard]] daw::core::graph::NodeId channelInput(daw::core::routing::MixerChannelId id) const;
+
+    // The node whose output represents this channel's fully-processed
+    // signal — after PanNode for mono channels (see ARCHITECTURE.md Fase
+    // 11, decisione 2), otherwise the gain node itself. This is what
+    // addChannel() already connects to the channel's destination bus
+    // internally; exposed so a caller can graph().disconnect() that same
+    // edge later (e.g. to retire a whole track in one edge cut — see
+    // PlaybackEngine::removeTrack()) without needing to know PanNode's
+    // involvement is even a thing.
+    [[nodiscard]] daw::core::graph::NodeId channelOutput(daw::core::routing::MixerChannelId id) const;
 
     // --- Runtime: callable any time; return commands to post, see class comment. ---
 
