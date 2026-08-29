@@ -49,6 +49,14 @@ struct AudioClip {
     bool warpEnabled{false};
     daw::core::warping::WarpMarkerTrack warpMarkers;
 
+    // Transpose, in semitones, applied by the same time-stretch engine that
+    // renders warpMarkers (see dsp/clip/clip_renderer.hpp's renderWarped());
+    // only takes effect while warpEnabled is true, matching Ableton's own
+    // Clip View, where Transpose is a control of the Warp engine rather than
+    // an operation available on an unwarped clip. 0.0 (the default) is a
+    // no-op.
+    double pitchSemitones{0.0};
+
     bool loopEnabled{false};
     daw::core::looping::LoopRegion loopRegion{};
 

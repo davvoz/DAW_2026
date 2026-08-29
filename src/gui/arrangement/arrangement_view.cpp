@@ -1,6 +1,7 @@
 #include "gui/arrangement/arrangement_view.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -38,6 +39,7 @@ using daw::core::tempo::TempoPoint;
 using daw::core::tempo::TimeSignaturePoint;
 using daw::core::warping::WarpMarker;
 using daw::core::warping::WarpMarkerTrack;
+using daw::core::warping::WarpMode;
 using daw::gui::backend::PlaybackEngine;
 
 namespace {
@@ -53,6 +55,43 @@ constexpr double kMinTimelineSeconds = 30.0;
 constexpr double kDefaultMidiClipBeats = 4.0;  // one 4/4 bar, for a freshly added empty clip
 constexpr float kDragClickThresholdPixels = 2.0f;
 constexpr float kEdgeHandleWidthPixels = 6.0f;  // width of the left/right trim grab strips on a clip
+
+// WarpMode labels for the clip editor's mode combo, in enum declaration
+// order (core/warping/warp_mode.hpp) — index into this array with the
+// combo's own selected index, not the enum value itself, since WarpMode has
+// no guaranteed underlying values to index by directly.
+constexpr std::array<const char*, 5> kWarpModeLabels{"Beats", "Tones", "Texture", "Complex", "Complex Pro"};
+
+int warpModeToComboIndex(WarpMode mode) {
+    switch (mode) {
+        case WarpMode::Beats:
+            return 0;
+        case WarpMode::Tones:
+            return 1;
+        case WarpMode::Texture:
+            return 2;
+        case WarpMode::Complex:
+            return 3;
+        case WarpMode::ComplexPro:
+            return 4;
+    }
+    return 3;
+}
+
+WarpMode comboIndexToWarpMode(int index) {
+    switch (index) {
+        case 0:
+            return WarpMode::Beats;
+        case 1:
+            return WarpMode::Tones;
+        case 2:
+            return WarpMode::Texture;
+        case 4:
+            return WarpMode::ComplexPro;
+        default:
+            return WarpMode::Complex;
+    }
+}
 constexpr double kMinClipSeconds = 0.05;        // trim clamp floor, audio clips
 constexpr double kMinClipBeats = 0.0625;        // trim clamp floor, MIDI clips (a 64th note)
 constexpr double kMinLoopLengthSeconds = 0.1;   // resize clamp floor, loop region
@@ -147,7 +186,7 @@ ArrangementClip makeToneClip(double startPositionSeconds) {
 
 }  // namespace
 
-ArrangementView::ArrangementView() : fileBrowser_(std::filesystem::current_path()) {}
+ArrangementView::ArrangementView() = default;
 
 void ArrangementView::draw(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine, TempoMap& tempoMap) {
     ensureEngineLoaded(engine, tempoMap);
@@ -941,10 +980,6 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
         return;
     }
 
-    // Conservative: see this class's own doc comment for why every open
-    // frame is assumed dirty rather than trying to detect real edits.
-    track.dirty = true;
-
     const bool selectionChanged = lastSyncedSelection_ != selection_;
     lastSyncedSelection_ = selection_;
 
@@ -953,6 +988,11 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
     ImGui::SameLine();
 
     if (isMidi) {
+        // Conservative: unlike the audio-clip branch below, none of
+        // PianoRollView/NoteInspectorView report whether they actually
+        // changed anything this frame, so every open frame is assumed
+        // dirty here rather than trying to detect real edits.
+        track.dirty = true;
         MidiClip& clip = track.midiClips[selection_->clipIndex].clip;
         if (selectionChanged) {
             pianoRollView_ = daw::gui::pianoroll::PianoRollView(pianoRollView_.settings());
@@ -1004,22 +1044,20 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
 
         ImGui::Text("Clip audio \"%s\" (traccia \"%s\")", label.c_str(), track.name.c_str());
 
-        constexpr float kBrowserPanelWidth = 200.0f;
-        ImGui::BeginChild("browser_panel", ImVec2(kBrowserPanelWidth, 250.0f));
-        ImGui::TextUnformatted("Browser (WAV)");
-        ImGui::Separator();
-        if (const auto picked = fileBrowser_.draw(); picked.has_value()) {
-            auto buffer = std::make_shared<AudioSampleBuffer>();
-            std::string loadError;
-            if (daw::infrastructure::filesystem::loadWavFile(picked->string(), *buffer, loadError)) {
-                clip.source = buffer;
-                label = picked->stem().string();
-            }
-        }
-        ImGui::EndChild();
-
-        ImGui::SameLine();
         ImGui::BeginChild("clip_detail_panel", ImVec2(0, 250.0f));
+
+        // Precise, not conservative: unlike the MIDI branch above, every
+        // control here reports whether it actually changed something this
+        // frame (ImGui widgets already return that), so `track.dirty` is
+        // only set on a real edit. This matters a lot more here than it
+        // used to: with warpEnabled on, syncDirtyTracks()'s ~150ms throttle
+        // calls prepareClipBuffer() synchronously on the GUI thread, and
+        // that path now runs the full time-stretch engine instead of a
+        // zero-copy identity — marking dirty on every frame the panel is
+        // merely *open* (the old policy) meant a real warped clip re-ran
+        // that expensive render every ~150ms forever while the editor
+        // stayed open, which is indistinguishable from a hang.
+        bool audioClipChanged = false;
 
         if (ImGui::Button("Load WAV...")) {
             const std::string path = daw::gui::common::openWavFileDialog();
@@ -1029,21 +1067,44 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
                 if (daw::infrastructure::filesystem::loadWavFile(path, *buffer, loadError)) {
                     clip.source = buffer;
                     label = std::filesystem::path(path).stem().string();
+                    audioClipChanged = true;
                 }
             }
         }
 
-        ImGui::Checkbox("Warp enabled", &clip.warpEnabled);
+        audioClipChanged |= ImGui::Checkbox("Warp enabled", &clip.warpEnabled);
         ImGui::SameLine();
-        ImGui::Checkbox("Loop", &clip.loopEnabled);
+        audioClipChanged |= ImGui::Checkbox("Loop", &clip.loopEnabled);
+
+        // Transpose and warp mode are both parameters of the same
+        // time-stretch engine that renders warpMarkers (see
+        // dsp/clip/clip_renderer.cpp's renderWarped()); disabled while
+        // warpEnabled is false, matching Ableton's own Clip View, where
+        // these controls live inside the Warp panel and have no effect on
+        // an unwarped clip.
+        ImGui::BeginDisabled(!clip.warpEnabled);
+        int warpModeIndex = warpModeToComboIndex(clip.warpMarkers.stretchMode);
+        if (ImGui::Combo("Warp mode", &warpModeIndex, kWarpModeLabels.data(),
+                          static_cast<int>(kWarpModeLabels.size()))) {
+            clip.warpMarkers.stretchMode = comboIndexToWarpMode(warpModeIndex);
+            audioClipChanged = true;
+        }
+        float pitchSemitones = static_cast<float>(clip.pitchSemitones);
+        if (ImGui::SliderFloat("Transpose (semitoni)", &pitchSemitones, -24.0f, 24.0f)) {
+            clip.pitchSemitones = pitchSemitones;
+            audioClipChanged = true;
+        }
+        ImGui::EndDisabled();
 
         float fadeIn = static_cast<float>(clip.fadeInSeconds);
         if (ImGui::SliderFloat("Fade in (s)", &fadeIn, 0.0f, 5.0f)) {
             clip.fadeInSeconds = fadeIn;
+            audioClipChanged = true;
         }
         float fadeOut = static_cast<float>(clip.fadeOutSeconds);
         if (ImGui::SliderFloat("Fade out (s)", &fadeOut, 0.0f, 5.0f)) {
             clip.fadeOutSeconds = fadeOut;
+            audioClipChanged = true;
         }
 
         const double sourceDurationSecondsActual =
@@ -1054,48 +1115,57 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
         float trimOffset = static_cast<float>(clip.sourceOffsetSeconds);
         if (ImGui::SliderFloat("Trim offset (s)", &trimOffset, 0.0f, static_cast<float>(sourceDurationSecondsActual))) {
             clip.sourceOffsetSeconds = trimOffset;
+            audioClipChanged = true;
         }
         bool hasTrimLength = clip.sourceLengthSeconds.has_value();
         if (ImGui::Checkbox("Limita lunghezza (trim)", &hasTrimLength)) {
             clip.sourceLengthSeconds =
                 hasTrimLength ? std::optional<double>(std::max(0.0, sourceDurationSecondsActual - clip.sourceOffsetSeconds))
                               : std::nullopt;
+            audioClipChanged = true;
         }
         if (hasTrimLength) {
             float trimLength = static_cast<float>(clip.sourceLengthSeconds.value_or(0.0));
             const float maxLength = static_cast<float>(std::max(0.0, sourceDurationSecondsActual - clip.sourceOffsetSeconds));
             if (ImGui::SliderFloat("Trim lunghezza (s)", &trimLength, 0.0f, maxLength)) {
                 clip.sourceLengthSeconds = trimLength;
+                audioClipChanged = true;
             }
         }
 
         ImGui::TextUnformatted(
             "Forma d'onda sorgente: clicca per aggiungere un marker di warp, trascina per spostarlo, click destro "
             "per rimuoverlo.");
-        waveformView_.drawEditable(clip.source.get(), sourceDurationSecondsActual,
-                                    static_cast<float>(tempoMap.point(0).bpm), selectedClipWarpMarkers_);
+        const bool markersChanged = waveformView_.drawEditable(
+            clip.source.get(), sourceDurationSecondsActual, tempoMap.point(0).bpm, selectedClipWarpMarkers_);
+        audioClipChanged |= markersChanged;
 
-        // Commit the editable list back into the real WarpMarkerTrack, reset
-        // first: unlike the old per-tab Render flow (which always started
-        // from a fresh AudioClip), this clip is the same persistent object
-        // across frames, so committing without resetting would only ever
-        // grow markers via insertMarker(), never shrink them back after a
-        // right-click removal in the editable list above.
-        clip.warpMarkers = WarpMarkerTrack{};
-        if (!selectedClipWarpMarkers_.empty()) {
-            clip.warpMarkers.moveMarker(
-                0, WarpMarker{selectedClipWarpMarkers_[0].audioTimeSeconds, selectedClipWarpMarkers_[0].beatPosition});
-        }
-        if (selectedClipWarpMarkers_.size() > 1) {
-            clip.warpMarkers.moveMarker(
-                1, WarpMarker{selectedClipWarpMarkers_[1].audioTimeSeconds, selectedClipWarpMarkers_[1].beatPosition});
-        }
-        for (std::size_t i = 2; i < selectedClipWarpMarkers_.size(); ++i) {
-            clip.warpMarkers.insertMarker(
-                WarpMarker{selectedClipWarpMarkers_[i].audioTimeSeconds, selectedClipWarpMarkers_[i].beatPosition});
+        if (markersChanged) {
+            // Commit the editable list back into the real WarpMarkerTrack in
+            // one step via setMarkers(), which sorts once rather than
+            // re-sorting between individual per-index
+            // moveMarker()/insertMarker() calls — the latter corrupted
+            // marker data as soon as a drag crossed two markers' order
+            // (moveMarker()'s own re-sort shifted what a subsequent index
+            // referred to). See WarpMarkerTrack::setMarkers()'s own doc
+            // comment. Only recommitted when drawEditable() actually
+            // changed something — same "precise, not every frame" reasoning
+            // as audioClipChanged above; committing unconditionally cost
+            // nothing on its own, but doing it right next to the dirty flag
+            // it feeds keeps both under one condition instead of two.
+            std::vector<WarpMarker> committedMarkers;
+            committedMarkers.reserve(selectedClipWarpMarkers_.size());
+            for (const auto& marker : selectedClipWarpMarkers_) {
+                committedMarkers.push_back(WarpMarker{marker.audioTimeSeconds, marker.beatPosition});
+            }
+            clip.warpMarkers.setMarkers(std::move(committedMarkers));
         }
 
         ImGui::EndChild();
+
+        if (audioClipChanged) {
+            track.dirty = true;
+        }
     }
 
     ImGui::EndChild();  // clip_editor

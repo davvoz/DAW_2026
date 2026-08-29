@@ -3,25 +3,9 @@
 #include <vector>
 
 #include "core/clip/audio_sample_buffer.hpp"
+#include "gui/waveform_editor/waveform_columns.hpp"
 
 namespace daw::gui::waveform_editor {
-
-// A warp marker being edited in the GUI, kept as plain doubles rather than
-// daw::core::warping::WarpMarker/WarpMarkerTrack directly. WarpMarkerTrack
-// keeps itself sorted by audioTimeSeconds and re-sorts on moveMarker() if a
-// drag crosses another marker — exactly the kind of mid-drag reordering
-// that (see PianoRollView, Fase 14 prima parte) silently reassigns which
-// marker an in-progress ImGui drag is attached to, since markers are
-// addressed by vector index for the duration of a drag. Editing a plain,
-// caller-owned list instead and committing to a WarpMarkerTrack only once
-// (at Render time) avoids this — the same fix already applied to
-// MidiClip's notes, and in fact the exact pattern tools/gui_debug/main.cpp
-// already used (its own separate ui.warpMarkers list, converted to a
-// WarpMarkerTrack only inside its Render handler).
-struct EditableWarpMarker {
-    double audioTimeSeconds{0.0};
-    double beatPosition{0.0};
-};
 
 // Renders an AudioSampleBuffer's waveform for the Clip Editor (Fase 14,
 // terza parte). Ported from tools/gui_debug/main.cpp's
@@ -30,17 +14,33 @@ struct EditableWarpMarker {
 // stretch-ratio scale comparison (each panel auto-fits its own duration).
 class WaveformView {
 public:
-    // Source (pre-warp) panel: waveform + draggable/addable/removable warp
-    // markers, same interaction vocabulary as PianoRollView — click empty
-    // canvas to add a marker (beatPosition computed from `bpm`, t*bpm/60),
-    // drag a marker's handle to change its audioTimeSeconds, right-click to
-    // remove it (a minimum of 2 markers is always kept). No-op (draws an
-    // empty canvas) if `buffer` is nullptr.
-    void drawEditable(const daw::core::clip::AudioSampleBuffer* buffer, double durationSeconds, float bpm,
+    // Source (pre-warp) panel: a *warped* waveform (see
+    // computeWarpedWaveformColumns()) laid out along a beat axis anchored to
+    // the project's own tempo (`bpm`), matching Ableton's own Sample view —
+    // the picture visually stretches/compresses as warp markers move,
+    // instead of a fixed audio-time picture with markers sliding
+    // independently over it. `bpm` is what defines the ruler (see
+    // computeWarpEditorBeatRange()'s own doc comment for why it must NOT be
+    // derived from `markers` itself). Click empty canvas to add a marker
+    // (anchored to whatever audio-time the click's beat position currently
+    // maps to — a no-op insertion until later dragged); drag a marker's
+    // handle to change its beatPosition (audioTimeSeconds, the audio
+    // content it anchors, never changes after creation — same mental model
+    // as Ableton: you're deciding *when* a fixed point in the recording
+    // should play, not picking a different point); right-click to remove it
+    // (a minimum of 2 markers is always kept). No-op (draws an empty
+    // canvas) if `buffer` is nullptr or has no frames. Returns true if
+    // `markers` was actually modified this call (add/drag/remove) — the
+    // caller uses this to mark its own clip dirty only on a real edit,
+    // instead of on every frame the editor happens to be open.
+    bool drawEditable(const daw::core::clip::AudioSampleBuffer* buffer, double sourceDurationSeconds, double bpm,
                        std::vector<EditableWarpMarker>& markers);
 
     // Rendered (post-warp) panel: read-only waveform + a moving playhead
-    // line while `isPlaying`.
+    // line while `isPlaying`. This buffer is already the final,
+    // already-time-stretched render (one sample per project-time instant),
+    // so unlike drawEditable() its x-axis stays plain audio/project time —
+    // there is no further warp mapping left to visualize.
     void drawReadOnly(const daw::core::clip::AudioSampleBuffer* buffer, double durationSeconds,
                        double playheadSeconds, bool isPlaying);
 };

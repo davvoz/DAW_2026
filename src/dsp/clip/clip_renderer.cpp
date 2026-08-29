@@ -24,11 +24,17 @@ constexpr std::size_t kMaxCrossfadeFrames = 512;
 // an adjacent one can make WarpMarkerTrack's linear mapping extrapolate to
 // an enormous implied duration for a normal, short source clip (measured
 // during the Fase 9 Design Review: a couple of adjacent markers implying
-// gigabytes of output for a few seconds of source audio). Generous for any
-// real project (a single clip longer than 4 hours is not a realistic
-// use case) while bounding worst-case memory from an ordinary editing
-// mistake. See ARCHITECTURE.md Fase 9 Design Review, difetto C19.
-constexpr double kMaxRenderSeconds = 4.0 * 3600.0;
+// gigabytes of output for a few seconds of source audio). The real fix is
+// upstream (WaveformView::drawEditable enforces a minimum audio-time
+// separation between markers, see gui/waveform_editor/waveform_view.cpp,
+// which bounds the mapping's worst-case slope directly); this stays as a
+// second line of defense, generous for any real project (a single clip
+// longer than 30 minutes is not a realistic use case) while keeping
+// worst-case memory from any future editing mistake far below the ~5GB a
+// 4-hour stereo buffer used to cost. See ARCHITECTURE.md Fase 9 Design
+// Review, difetto C19, and the Clip Editor rework that added the upstream
+// clamp.
+constexpr double kMaxRenderSeconds = 30.0 * 60.0;
 
 // Reads `count` frames of `source` starting at absolute source frame
 // `start`, zero-padding beyond `validEnd`, into a caller-provided scratch
@@ -131,7 +137,7 @@ std::shared_ptr<const AudioSampleBuffer> renderWarped(const AudioClip& clip, ITi
     }
 
     stretchAlgorithm.prepare(sampleRate, static_cast<std::uint32_t>(numChannels), clip.warpMarkers.stretchMode);
-    stretchAlgorithm.setParameters(TimeStretchParameters{});
+    stretchAlgorithm.setParameters(TimeStretchParameters{.pitchShiftSemitones = clip.pitchSemitones});
 
     // Output-domain position (frames from render start) -> input-domain
     // position, in fractional *clip-local* frames (audio-time 0 == the

@@ -40,6 +40,20 @@ public:
     // range.
     void moveMarker(std::size_t index, WarpMarker newPosition);
 
+    // Replaces the entire marker list in one step, sorting once. Unlike
+    // committing via repeated moveMarker()/insertMarker() calls at fixed
+    // indices, this never re-sorts *between* individual writes — a caller
+    // holding its own editable, index-addressed copy of the markers (e.g.
+    // a GUI drag list, see gui/waveform_editor/waveform_view.hpp's
+    // EditableWarpMarker) and committing it back with per-index
+    // moveMarker() calls corrupts data as soon as two markers cross order
+    // mid-edit, because moveMarker()'s own re-sort shifts what each
+    // subsequent index refers to. No-op if markers.size() < 2 (this
+    // class's own minimum-markers invariant) — a caller is expected to
+    // never let its own list shrink below 2 (see WaveformView::drawEditable,
+    // which refuses to remove a marker past that floor).
+    void setMarkers(std::vector<WarpMarker> markers);
+
     [[nodiscard]] std::size_t numMarkers() const noexcept { return markers_.size(); }
     [[nodiscard]] const WarpMarker& marker(std::size_t index) const { return markers_[index]; }
 

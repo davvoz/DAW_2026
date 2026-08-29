@@ -769,6 +769,39 @@ TEST(ClipRendererTest, WarpedTrimAppliesWarpMappingRelativeToTrimStartNotSourceS
     EXPECT_NEAR(onset, 0.5, 0.005);
 }
 
+TEST(ClipRendererTest, PitchSemitonesShiftsFrequencyWhenWarped) {
+    // clip.pitchSemitones is wired into renderWarped() via
+    // TimeStretchParameters::pitchShiftSemitones (see clip_renderer.cpp);
+    // 12 semitones is exactly one octave, i.e. a 2x frequency ratio — the
+    // clearest possible check that the value actually reaches the stretch
+    // algorithm rather than being silently dropped (the bug this test
+    // guards against: clip_renderer.cpp used to always pass a
+    // default-constructed TimeStretchParameters{}, ignoring pitch
+    // entirely).
+    TempoMap tempoMap;
+    tempoMap.movePoint(0, TempoPoint{0.0, 60.0, daw::core::tempo::TempoCurveType::Jump});  // matches default 1:1 markers
+
+    AudioClip unshifted;
+    unshifted.source = makeSineBuffer(440.0, 1.0);
+    unshifted.warpEnabled = true;
+
+    AudioClip shiftedUpOneOctave;
+    shiftedUpOneOctave.source = makeSineBuffer(440.0, 1.0);
+    shiftedUpOneOctave.warpEnabled = true;
+    shiftedUpOneOctave.pitchSemitones = 12.0;
+
+    SignalsmithTimeStretch unshiftedStretch;
+    const auto unshiftedResult = prepareClipBuffer(unshifted, unshiftedStretch, &tempoMap);
+    SignalsmithTimeStretch shiftedStretch;
+    const auto shiftedResult = prepareClipBuffer(shiftedUpOneOctave, shiftedStretch, &tempoMap);
+
+    const double unshiftedFrequency = dominantFrequency(unshiftedResult->channels[0], kSampleRate, 0.2, 0.5);
+    const double shiftedFrequency = dominantFrequency(shiftedResult->channels[0], kSampleRate, 0.2, 0.5);
+    ASSERT_GT(unshiftedFrequency, 0.0);
+    ASSERT_GT(shiftedFrequency, 0.0);
+    EXPECT_NEAR(shiftedFrequency / unshiftedFrequency, 2.0, 0.1);
+}
+
 TEST(ClipRendererTest, WarpedTrimTailNeverLeaksAudioFromPastTheTrimmedRegion) {
     // The stretch algorithm needs lookahead beyond a render's own end
     // (readPaddedOrDirect's zero-padding, see clip_renderer.cpp); that

@@ -104,5 +104,54 @@ TEST(WarpMarkerTrackTest, DefaultStretchModeIsComplex) {
     EXPECT_EQ(track.stretchMode, WarpMode::Complex);
 }
 
+TEST(WarpMarkerTrackTest, SetMarkersReplacesTheWholeListAndSorts) {
+    WarpMarkerTrack track;
+    track.setMarkers({WarpMarker{2.0, 2.0}, WarpMarker{0.0, 0.0}, WarpMarker{1.0, 1.0}});
+
+    ASSERT_EQ(track.numMarkers(), 3u);
+    EXPECT_DOUBLE_EQ(track.marker(0).audioTimeSeconds, 0.0);
+    EXPECT_DOUBLE_EQ(track.marker(1).audioTimeSeconds, 1.0);
+    EXPECT_DOUBLE_EQ(track.marker(2).audioTimeSeconds, 2.0);
+}
+
+TEST(WarpMarkerTrackTest, SetMarkersDoesNotCorruptDataWhenInputCrossesOrderLikeADragWould) {
+    // Regression test for the bug this method replaced: committing an
+    // editable, index-addressed marker list via per-index moveMarker()
+    // calls corrupted data as soon as two markers crossed order (e.g. the
+    // marker at index 0 dragged past the one at index 1) because
+    // moveMarker()'s own re-sort shifted what a later index referred to.
+    // setMarkers() takes the whole list at once, so no such shift can
+    // happen: every input marker's own (time, beat) pair must survive
+    // intact, whatever order they arrive in.
+    WarpMarkerTrack track;
+    // Marker originally "at index 0" dragged past the one "at index 1":
+    // input order no longer matches audio-time order.
+    track.setMarkers({WarpMarker{0.9, 0.9}, WarpMarker{0.2, 0.2}});
+
+    ASSERT_EQ(track.numMarkers(), 2u);
+    EXPECT_DOUBLE_EQ(track.marker(0).audioTimeSeconds, 0.2);
+    EXPECT_DOUBLE_EQ(track.marker(0).beatPosition, 0.2);
+    EXPECT_DOUBLE_EQ(track.marker(1).audioTimeSeconds, 0.9);
+    EXPECT_DOUBLE_EQ(track.marker(1).beatPosition, 0.9);
+}
+
+TEST(WarpMarkerTrackTest, SetMarkersWithFewerThanTwoMarkersIsANoOp) {
+    WarpMarkerTrack track;
+    track.insertMarker(WarpMarker{0.5, 0.5});
+    ASSERT_EQ(track.numMarkers(), 3u);
+
+    track.setMarkers({WarpMarker{0.7, 0.7}});
+    EXPECT_EQ(track.numMarkers(), 3u);  // unchanged: below the 2-marker floor
+}
+
+TEST(WarpMarkerTrackTest, SetMarkersDoesNotResetStretchMode) {
+    WarpMarkerTrack track;
+    track.stretchMode = WarpMode::Beats;
+
+    track.setMarkers({WarpMarker{0.0, 0.0}, WarpMarker{1.0, 1.0}});
+
+    EXPECT_EQ(track.stretchMode, WarpMode::Beats);
+}
+
 }  // namespace
 }  // namespace daw::core::warping

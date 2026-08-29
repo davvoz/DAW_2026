@@ -39,6 +39,14 @@ void WarpMarkerTrack::moveMarker(std::size_t index, WarpMarker newPosition) {
     sortMarkers();
 }
 
+void WarpMarkerTrack::setMarkers(std::vector<WarpMarker> markers) {
+    if (markers.size() < 2) {
+        return;
+    }
+    markers_ = std::move(markers);
+    sortMarkers();
+}
+
 double WarpMarkerTrack::audioTimeToBeat(double audioTimeSeconds) const {
     std::size_t segmentStart = markers_.size() - 2;  // default: last segment (extrapolate past the end)
     for (std::size_t i = 0; i + 1 < markers_.size(); ++i) {

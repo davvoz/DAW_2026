@@ -11,7 +11,6 @@
 #include "core/project/track.hpp"
 #include "core/routing/mixer_types.hpp"
 #include "core/tempo/time_signature_map.hpp"
-#include "gui/browser/file_browser_view.hpp"
 #include "gui/inspector/note_inspector_view.hpp"
 #include "gui/pianoroll/piano_roll_view.hpp"
 #include "gui/waveform_editor/waveform_view.hpp"
@@ -274,7 +273,6 @@ private:
 
     daw::gui::waveform_editor::WaveformView waveformView_;
     std::vector<daw::gui::waveform_editor::EditableWarpMarker> selectedClipWarpMarkers_;
-    daw::gui::browser::FileBrowserView fileBrowser_;
 
     // Timeline loop region, in project seconds (FreeSync mode — this view's
     // timeline is laid out in seconds, not beats, same as

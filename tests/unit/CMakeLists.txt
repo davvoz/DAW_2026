@@ -37,7 +37,6 @@ add_executable(daw_unit_tests
   dsp/midi/simple_synth_voice_test.cpp
   gui/pianoroll/piano_roll_grid_test.cpp
   gui/waveform_editor/waveform_columns_test.cpp
-  gui/browser/list_directory_test.cpp
   infrastructure/filesystem/wav_file_test.cpp
 )
 target_include_directories(daw_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -57,7 +56,6 @@ target_link_libraries(daw_unit_tests PRIVATE
   daw_dsp_midi
   daw_gui_pianoroll_grid
   daw_gui_waveform_columns
-  daw_gui_browser
   daw_infrastructure_filesystem
   daw_infrastructure_threading
   daw_infrastructure_memory

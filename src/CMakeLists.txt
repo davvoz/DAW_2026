@@ -322,26 +322,20 @@ add_library(daw_gui_waveform_columns STATIC
 target_include_directories(daw_gui_waveform_columns PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(daw_gui_waveform_columns PRIVATE daw_warnings)
 
-# Fase 14, quarta parte: directory listing for the embedded file browser,
-# pure and ImGui-free for the same reason as the two targets above.
-add_library(daw_gui_browser STATIC
-  gui/browser/list_directory.cpp
-)
-target_include_directories(daw_gui_browser PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(daw_gui_browser PRIVATE daw_warnings)
-
 # Fase 14 (scope ridotto) + Arrangement view unificata (post-Fase 14): piano
-# roll + mixer view + clip/waveform editor + inspector + browser +
-# arrangement, la prima GUI reale sotto src/gui/ (a differenza di
-# tools/gui_debug, ad-hoc e fuori dall'architettura a fasi — vedi
-# tools/CMakeLists.txt). Vedi ARCHITECTURE.md Fase 14 e "Arrangement view
-# unificata" per lo scope e le decisioni.
+# roll + mixer view + clip/waveform editor + inspector + arrangement, la
+# prima GUI reale sotto src/gui/ (a differenza di tools/gui_debug, ad-hoc e
+# fuori dall'architettura a fasi — vedi tools/CMakeLists.txt). Vedi
+# ARCHITECTURE.md Fase 14 e "Arrangement view unificata" per lo scope e le
+# decisioni. Il browser file embedded (gui/browser/, Fase 14 quarta parte) è
+# stato rimosso nel rework del Clip Editor: duplicava il dialogo nativo
+# "Load WAV..." senza offrire nulla in più (niente drag&drop, niente
+# preview) — vedi ARCHITECTURE.md.
 add_executable(daw_gui
   gui/pianoroll/piano_roll_view.cpp
   gui/mixer/mixer_view.cpp
   gui/waveform_editor/waveform_view.cpp
   gui/inspector/note_inspector_view.cpp
-  gui/browser/file_browser_view.cpp
   gui/arrangement/arrangement_view.cpp
   gui/common/win32_file_dialog.cpp
   gui/common/synthetic_tone.cpp
@@ -353,7 +347,6 @@ target_link_libraries(daw_gui PRIVATE
   daw_core_midi
   daw_gui_pianoroll_grid
   daw_gui_waveform_columns
-  daw_gui_browser
   daw_infrastructure_audio_io
   daw_infrastructure_filesystem
   daw_dsp_clip
