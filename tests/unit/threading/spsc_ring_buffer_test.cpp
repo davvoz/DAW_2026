@@ -35,7 +35,7 @@ TEST(SpscRingBufferTest, PreservesFifoOrder) {
 }
 
 TEST(SpscRingBufferTest, PushFailsWhenFull) {
-    SpscRingBuffer<int> buffer(4);  // capacity() == 3 usable slots
+    SpscRingBuffer<int> buffer(4);
     EXPECT_EQ(buffer.capacity(), 3u);
     ASSERT_TRUE(buffer.push(1));
     ASSERT_TRUE(buffer.push(2));
@@ -45,7 +45,7 @@ TEST(SpscRingBufferTest, PushFailsWhenFull) {
 
 TEST(SpscRingBufferTest, RoundsCapacityUpToPowerOfTwo) {
     SpscRingBuffer<int> buffer(5);
-    EXPECT_EQ(buffer.capacity(), 7u);  // rounds to 8, minus 1 sentinel slot
+    EXPECT_EQ(buffer.capacity(), 7u);
 }
 
 TEST(SpscRingBufferTest, ConcurrentProducerConsumerDeliversEveryItemInOrder) {
@@ -78,5 +78,5 @@ TEST(SpscRingBufferTest, ConcurrentProducerConsumerDeliversEveryItemInOrder) {
     }
 }
 
-}  // namespace
-}  // namespace daw::infrastructure::threading
+}
+}

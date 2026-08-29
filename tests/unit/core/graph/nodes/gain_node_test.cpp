@@ -65,7 +65,7 @@ TEST_F(GainNodeTest, UnknownParameterIdIsIgnored) {
     node.process(context_);
     for (const auto& channel : outputStorage_) {
         for (float sample : channel) {
-            EXPECT_FLOAT_EQ(sample, 1.0f);  // unchanged
+            EXPECT_FLOAT_EQ(sample, 1.0f);
         }
     }
 }
@@ -81,5 +81,5 @@ TEST_F(GainNodeTest, OutOfRangeGainIsClampedToASafeMaximum) {
     }
 }
 
-}  // namespace
-}  // namespace daw::core::graph::nodes
+}
+}

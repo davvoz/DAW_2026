@@ -70,25 +70,13 @@ target_link_libraries(daw_unit_tests PRIVATE
   daw_warnings
 )
 
-# Fase 10: VST3 plug-in host adapter tests, using the SDK's own ADelay
-# sample plug-in (public.sdk/samples/vst/adelay) as a hermetic fixture — no
-# third-party .vst3 file needs to exist on the dev/CI machine. See
-# ARCHITECTURE.md Fase 10 for why ADelay was picked over AGain (no VSTGUI
-# dependency, and its `delay` parameter actually reaches process(), unlike
-# `bypass`).
 if (DAW_ENABLE_VST3)
   target_sources(daw_unit_tests PRIVATE
     infrastructure/plugin_formats/vst3/vst3_plugin_host_test.cpp
     infrastructure/plugin_formats/vst3/vst3_plugin_instance_test.cpp
   )
   target_link_libraries(daw_unit_tests PRIVATE daw_infrastructure_plugin_formats_vst3)
-  # $<TARGET_FILE_DIR:adelay> (not the SDK's own SMTG_PLUGIN_PACKAGE_PATH
-  # target property): that property's value itself contains an unresolved
-  # nested $<CONFIG:...> generator expression, which does not get
-  # re-evaluated when read back via $<TARGET_PROPERTY:...> — it bakes in
-  # literally as text. TARGET_FILE_DIR is a plain, reliably-resolving
-  # generator expression; the test derives the actual bundle root
-  # (.../adelay.vst3) and scan directory from it in C++ instead.
+
   target_compile_definitions(daw_unit_tests PRIVATE
     DAW_TEST_ADELAY_MODULE_DIR="$<TARGET_FILE_DIR:adelay>"
   )

@@ -21,4 +21,4 @@ void applyEqualPowerCrossfade(std::span<const float> tail, std::span<const float
     }
 }
 
-}  // namespace daw::dsp::looping
+}

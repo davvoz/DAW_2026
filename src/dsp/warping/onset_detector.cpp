@@ -11,7 +11,7 @@ namespace daw::dsp::warping {
 OnsetDetector::OnsetDetector(OnsetDetectorConfig config) : config_(config) {}
 
 std::vector<float> OnsetDetector::computeNoveltyFunction(std::span<const float> monoSamples,
-                                                           double /*sampleRate*/) const {
+                                                           double ) const {
     const std::uint32_t fftSize = config_.fftSize;
     const std::uint32_t hop = config_.hopSize;
     if (monoSamples.empty() || fftSize == 0 || hop == 0) {
@@ -66,8 +66,7 @@ std::vector<double> OnsetDetector::detectOnsets(std::span<const float> monoSampl
 
     const auto halfWindow = static_cast<std::size_t>(config_.medianWindowFrames);
     for (std::size_t i = 1; i + 1 < novelty.size(); ++i) {
-        // Strict local maximum: skips flat plateaus rather than risk
-        // double-counting them, and skips monotonic runs entirely.
+
         if (novelty[i] <= novelty[i - 1] || novelty[i] <= novelty[i + 1]) {
             continue;
         }
@@ -87,4 +86,4 @@ std::vector<double> OnsetDetector::detectOnsets(std::span<const float> monoSampl
     return onsets;
 }
 
-}  // namespace daw::dsp::warping
+}

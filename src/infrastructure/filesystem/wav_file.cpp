@@ -90,7 +90,7 @@ bool loadWavFile(const std::string& path, AudioSampleBuffer& outBuffer, std::str
         for (std::uint16_t ch = 0; ch < numChannels; ++ch) {
             const std::uint8_t* p = dataBytes.data() + frame * frameSize + static_cast<std::size_t>(ch) * bytesPerSample;
             float sample = 0.0f;
-            if (formatTag == 3 && bitsPerSample == 32) {  // IEEE float
+            if (formatTag == 3 && bitsPerSample == 32) {
                 std::memcpy(&sample, p, 4);
             } else if (formatTag == 1 && bitsPerSample == 16) {
                 std::int16_t v = 0;
@@ -121,4 +121,4 @@ bool loadWavFile(const std::string& path, AudioSampleBuffer& outBuffer, std::str
     return true;
 }
 
-}  // namespace daw::infrastructure::filesystem
+}

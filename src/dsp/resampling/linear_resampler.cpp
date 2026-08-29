@@ -20,12 +20,6 @@ std::shared_ptr<const AudioSampleBuffer> resampleToSampleRate(std::shared_ptr<co
         return result;
     }
 
-    // Output frame count from real-world duration, not a naive
-    // frameCount * ratio: rounding the duration directly (rather than
-    // rounding each per-frame source position independently) is what keeps
-    // a render's total length matching what the caller actually asked for
-    // in seconds, the same duration-first convention already used by
-    // renderWarped's own outputTotalFrames (clip_renderer.cpp).
     const double durationSeconds = static_cast<double>(sourceFrames) / input->sampleRate;
     const auto outputFrames = static_cast<std::size_t>(std::llround(durationSeconds * targetSampleRate));
     const double sourceFramesPerOutputFrame = input->sampleRate / targetSampleRate;
@@ -47,4 +41,4 @@ std::shared_ptr<const AudioSampleBuffer> resampleToSampleRate(std::shared_ptr<co
     return result;
 }
 
-}  // namespace daw::dsp::resampling
+}

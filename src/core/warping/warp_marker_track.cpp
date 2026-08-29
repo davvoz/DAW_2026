@@ -48,7 +48,7 @@ void WarpMarkerTrack::setMarkers(std::vector<WarpMarker> markers) {
 }
 
 double WarpMarkerTrack::audioTimeToBeat(double audioTimeSeconds) const {
-    std::size_t segmentStart = markers_.size() - 2;  // default: last segment (extrapolate past the end)
+    std::size_t segmentStart = markers_.size() - 2;
     for (std::size_t i = 0; i + 1 < markers_.size(); ++i) {
         if (audioTimeSeconds <= markers_[i + 1].audioTimeSeconds) {
             segmentStart = i;
@@ -63,7 +63,7 @@ double WarpMarkerTrack::audioTimeToBeat(double audioTimeSeconds) const {
 }
 
 double WarpMarkerTrack::beatToAudioTime(double beatPosition) const {
-    std::size_t segmentStart = markers_.size() - 2;  // default: last segment (extrapolate past the end)
+    std::size_t segmentStart = markers_.size() - 2;
     for (std::size_t i = 0; i + 1 < markers_.size(); ++i) {
         if (beatPosition <= markers_[i + 1].beatPosition) {
             segmentStart = i;
@@ -84,4 +84,4 @@ double WarpMarkerTrack::snapToGrid(double beatPosition, double gridResolutionBea
     return std::round(beatPosition / gridResolutionBeats) * gridResolutionBeats;
 }
 
-}  // namespace daw::core::warping
+}

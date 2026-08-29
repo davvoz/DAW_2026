@@ -19,13 +19,13 @@ TEST(LoopCursorTest, PositionInsideRegionIsUnchanged) {
 }
 
 TEST(LoopCursorTest, PositionPastEndWrapsBackToStart) {
-    const LoopCursor cursor(LoopRegion{4.0, 8.0});  // length 4
+    const LoopCursor cursor(LoopRegion{4.0, 8.0});
     EXPECT_DOUBLE_EQ(cursor.wrap(8.0), 4.0);
     EXPECT_DOUBLE_EQ(cursor.wrap(9.5), 5.5);
 }
 
 TEST(LoopCursorTest, MultipleWrapsAreHandledInOneCall) {
-    const LoopCursor cursor(LoopRegion{0.0, 4.0});  // length 4
+    const LoopCursor cursor(LoopRegion{0.0, 4.0});
     EXPECT_DOUBLE_EQ(cursor.wrap(4.0 * 10 + 1.5), 1.5);
 }
 
@@ -44,5 +44,5 @@ TEST(LoopCursorTest, SetRegionChangesSubsequentWraps) {
     EXPECT_DOUBLE_EQ(cursor.wrap(13.0), 11.0);
 }
 
-}  // namespace
-}  // namespace daw::core::looping
+}
+}

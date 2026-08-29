@@ -5,15 +5,10 @@
 
 #include "core/audio_io/i_audio_device_io.hpp"
 
-class RtAudio;  // keep RtAudio.h out of this header
+class RtAudio;
 
 namespace daw::infrastructure::audio_io {
 
-// RtAudio-backed adapter for daw::core::audio_io::IAudioDeviceIO. This is
-// the only place in the codebase that includes <RtAudio.h> or knows RtAudio
-// exists — swapping the backend (e.g. a future direct-WASAPI adapter for
-// lower latency) means writing a new class next to this one, not touching
-// Core or Application.
 class RtAudioDeviceIO final : public daw::core::audio_io::IAudioDeviceIO {
 public:
     RtAudioDeviceIO();
@@ -35,9 +30,6 @@ private:
     static int rtCallback(void* outputBuffer, void* inputBuffer, unsigned int numFrames, double streamTime,
                            unsigned int status, void* userData);
 
-    // Runs on the audio thread: builds the per-channel pointer view over
-    // RtAudio's non-interleaved buffer (pointer arithmetic only, no
-    // allocation) and forwards it to the registered IAudioCallback.
     void handleAudioBlock(float* outputBuffer, unsigned int numFrames) noexcept;
 
     std::unique_ptr<RtAudio> device_;
@@ -48,4 +40,4 @@ private:
     bool open_{false};
 };
 
-}  // namespace daw::infrastructure::audio_io
+}

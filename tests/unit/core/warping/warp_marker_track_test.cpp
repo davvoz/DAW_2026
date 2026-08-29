@@ -39,7 +39,7 @@ TEST(WarpMarkerTrackTest, RemoveMarkerRefusesToGoBelowTwoMarkers) {
     WarpMarkerTrack track;
     track.removeMarker(0);
     track.removeMarker(0);
-    EXPECT_EQ(track.numMarkers(), 2u);  // unchanged: floor enforced
+    EXPECT_EQ(track.numMarkers(), 2u);
 }
 
 TEST(WarpMarkerTrackTest, RemoveMarkerIgnoresOutOfRangeIndex) {
@@ -60,7 +60,7 @@ TEST(WarpMarkerTrackTest, MoveMarkerUpdatesPositionAndReSorts) {
         }
     }
     EXPECT_TRUE(found);
-    // still sorted
+
     for (std::size_t i = 0; i + 1 < track.numMarkers(); ++i) {
         EXPECT_LE(track.marker(i).audioTimeSeconds, track.marker(i + 1).audioTimeSeconds);
     }
@@ -68,12 +68,12 @@ TEST(WarpMarkerTrackTest, MoveMarkerUpdatesPositionAndReSorts) {
 
 TEST(WarpMarkerTrackTest, PiecewiseLinearInterpolationBetweenMarkers) {
     WarpMarkerTrack track;
-    track.insertMarker(WarpMarker{2.0, 4.0});  // markers now: (0,0) (1,1) (2,4)
+    track.insertMarker(WarpMarker{2.0, 4.0});
     EXPECT_DOUBLE_EQ(track.audioTimeToBeat(1.5), 2.5);
 }
 
 TEST(WarpMarkerTrackTest, ExtrapolatesBeyondLastMarkerUsingLastSegmentSlope) {
-    WarpMarkerTrack track;  // (0,0)-(1,1), slope 1
+    WarpMarkerTrack track;
     EXPECT_DOUBLE_EQ(track.audioTimeToBeat(2.0), 2.0);
     EXPECT_DOUBLE_EQ(track.beatToAudioTime(2.0), 2.0);
 }
@@ -96,7 +96,7 @@ TEST(WarpMarkerTrackTest, RoundTripsThroughBothDirections) {
 TEST(WarpMarkerTrackTest, SnapToGridRoundsToNearestGridLine) {
     EXPECT_DOUBLE_EQ(WarpMarkerTrack::snapToGrid(1.1, 0.25), 1.0);
     EXPECT_DOUBLE_EQ(WarpMarkerTrack::snapToGrid(1.2, 0.25), 1.25);
-    EXPECT_DOUBLE_EQ(WarpMarkerTrack::snapToGrid(1.0, 0.0), 1.0);  // non-positive grid: no-op
+    EXPECT_DOUBLE_EQ(WarpMarkerTrack::snapToGrid(1.0, 0.0), 1.0);
 }
 
 TEST(WarpMarkerTrackTest, DefaultStretchModeIsComplex) {
@@ -115,17 +115,9 @@ TEST(WarpMarkerTrackTest, SetMarkersReplacesTheWholeListAndSorts) {
 }
 
 TEST(WarpMarkerTrackTest, SetMarkersDoesNotCorruptDataWhenInputCrossesOrderLikeADragWould) {
-    // Regression test for the bug this method replaced: committing an
-    // editable, index-addressed marker list via per-index moveMarker()
-    // calls corrupted data as soon as two markers crossed order (e.g. the
-    // marker at index 0 dragged past the one at index 1) because
-    // moveMarker()'s own re-sort shifted what a later index referred to.
-    // setMarkers() takes the whole list at once, so no such shift can
-    // happen: every input marker's own (time, beat) pair must survive
-    // intact, whatever order they arrive in.
+
     WarpMarkerTrack track;
-    // Marker originally "at index 0" dragged past the one "at index 1":
-    // input order no longer matches audio-time order.
+
     track.setMarkers({WarpMarker{0.9, 0.9}, WarpMarker{0.2, 0.2}});
 
     ASSERT_EQ(track.numMarkers(), 2u);
@@ -141,7 +133,7 @@ TEST(WarpMarkerTrackTest, SetMarkersWithFewerThanTwoMarkersIsANoOp) {
     ASSERT_EQ(track.numMarkers(), 3u);
 
     track.setMarkers({WarpMarker{0.7, 0.7}});
-    EXPECT_EQ(track.numMarkers(), 3u);  // unchanged: below the 2-marker floor
+    EXPECT_EQ(track.numMarkers(), 3u);
 }
 
 TEST(WarpMarkerTrackTest, SetMarkersDoesNotResetStretchMode) {
@@ -153,5 +145,5 @@ TEST(WarpMarkerTrackTest, SetMarkersDoesNotResetStretchMode) {
     EXPECT_EQ(track.stretchMode, WarpMode::Beats);
 }
 
-}  // namespace
-}  // namespace daw::core::warping
+}
+}

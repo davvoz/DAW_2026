@@ -22,32 +22,14 @@ using daw::dsp::timestretch::ITimeStretchAlgorithm;
 
 MixerChannelId buildTrack(const Track& track, MixerBusId destination, GraphEngine& graph, Mixer& mixer,
                            ITimeStretchAlgorithm& stretchAlgorithm, const TempoMap* tempoMap) {
-    // A Midi track's only producer (MidiClipPlayerNode) is hard-mono (its
-    // built-in verification synth, see midi_clip_player_node.hpp) — sizing
-    // the channel to track.numChannels (meaningful for Audio tracks only)
-    // would build a channel expecting stereo input from a mono producer.
-    // Mixer::addChannel already auto-adds a PanNode for a 1-input-channel
-    // channel, which is exactly what routes a mono synth into a stereo
-    // master (the same topology the pre-Arrangement Piano Roll tab already
-    // used, see ARCHITECTURE.md 20undecies).
+
     const std::uint32_t channelInputChannels = track.kind == TrackKind::Midi ? 1u : track.numChannels;
     const MixerChannelId channelId = mixer.addChannel(track.name, channelInputChannels, destination);
     const auto channelInput = mixer.channelInput(channelId);
 
     const bool empty = track.kind == TrackKind::Midi ? track.midiClips.empty() : track.clips.empty();
     if (empty) {
-        // A Mixer channel's input is always a GainNode, and GraphEngine::
-        // build() rejects a node that expects input channels but has zero
-        // incoming connections. An empty track (no clips yet — an ordinary,
-        // reachable state: a track just added, before the first clip lands
-        // on it) still needs its channel to exist and build cleanly, so
-        // wire a single placeholder ClipPlayerNode with a correctly-
-        // channeled but 0-frame buffer: its own numFrames()==0 branch
-        // (clip_player_node.cpp) already outputs silence unconditionally —
-        // reusing an already-tested code path instead of adding a new one
-        // (including for an empty Midi track: a 0-frame ClipPlayerNode is
-        // just as silent as an empty MidiClipPlayerNode would be, without
-        // inventing a second placeholder mechanism).
+
         auto placeholder = std::make_shared<AudioSampleBuffer>();
         placeholder->channels.resize(channelInputChannels);
         auto node = std::make_unique<ClipPlayerNode>(std::move(placeholder), 0.0, false);
@@ -75,4 +57,4 @@ MixerChannelId buildTrack(const Track& track, MixerBusId destination, GraphEngin
     return channelId;
 }
 
-}  // namespace daw::application
+}

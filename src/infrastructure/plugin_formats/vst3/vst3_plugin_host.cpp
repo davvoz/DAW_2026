@@ -14,18 +14,12 @@ namespace {
 using VST3::Hosting::ClassInfo;
 using VST3::Hosting::Module;
 
-// The host context (IHostApplication) every plug-in component/controller
-// is initialize()d with. A single process-wide instance is enough — VST3
-// hosts commonly share one — created lazily and (re-)registered with the
-// SDK's own PluginContextFactory singleton before every instantiate(),
-// since PlugProvider::initialize() reads that singleton internally rather
-// than taking the context as a parameter.
 Steinberg::Vst::HostApplication& hostApplication() {
     static Steinberg::Vst::HostApplication app;
     return app;
 }
 
-}  // namespace
+}
 
 Vst3PluginHost::Vst3PluginHost() = default;
 Vst3PluginHost::~Vst3PluginHost() = default;
@@ -55,7 +49,7 @@ std::vector<daw::core::plugin_host::PluginDescriptor> Vst3PluginHost::scan(const
 
         std::string error;
         const auto module = loadModule(entry.path(), error);
-        if (!module) continue;  // best-effort: skip unloadable candidates, scan() never throws
+        if (!module) continue;
 
         for (const ClassInfo& classInfo : module->getFactory().classInfos()) {
             if (classInfo.category() != kVstAudioEffectClass) continue;
@@ -98,7 +92,7 @@ std::unique_ptr<daw::core::plugin_host::IPluginInstance> Vst3PluginHost::instant
     Steinberg::Vst::PluginContextFactory::instance().setPluginContext(&hostApplication());
 
     auto provider =
-        Steinberg::owned(new Steinberg::Vst::PlugProvider(module->getFactory(), foundClassInfo, /*plugIsGlobal=*/true));
+        Steinberg::owned(new Steinberg::Vst::PlugProvider(module->getFactory(), foundClassInfo, true));
     if (!provider->initialize()) {
         lastError_ = "failed to initialize component/controller for '" + descriptor.name + "'";
         return nullptr;
@@ -106,11 +100,11 @@ std::unique_ptr<daw::core::plugin_host::IPluginInstance> Vst3PluginHost::instant
 
     auto instance = Vst3PluginInstance::create(module, provider, sampleRate, maxBlockSizeFrames, lastError_);
     if (!instance) {
-        return nullptr;  // lastError_ already set by create()
+        return nullptr;
     }
     return instance;
 }
 
 std::string Vst3PluginHost::lastErrorMessage() const { return lastError_; }
 
-}  // namespace daw::infrastructure::plugin_formats::vst3
+}

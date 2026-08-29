@@ -23,8 +23,6 @@ void appendValue(std::vector<std::uint8_t>& out, T value) {
     appendBytes(out, &value, sizeof(value));
 }
 
-// Builds a minimal canonical 16-bit PCM WAV file's bytes from raw int16
-// samples (interleaved).
 std::vector<std::uint8_t> buildPcm16Wav(std::uint16_t numChannels, std::uint32_t sampleRate,
                                          const std::vector<std::int16_t>& interleavedSamples) {
     const std::uint16_t bitsPerSample = 16;
@@ -40,7 +38,7 @@ std::vector<std::uint8_t> buildPcm16Wav(std::uint16_t numChannels, std::uint32_t
 
     appendBytes(bytes, "fmt ", 4);
     appendValue<std::uint32_t>(bytes, 16);
-    appendValue<std::uint16_t>(bytes, 1);  // PCM
+    appendValue<std::uint16_t>(bytes, 1);
     appendValue(bytes, numChannels);
     appendValue(bytes, sampleRate);
     appendValue(bytes, byteRate);
@@ -74,7 +72,7 @@ protected:
 };
 
 TEST_F(WavFileTest, ParsesMonoPcm16SamplesExactly) {
-    // int16 extremes plus zero: -32768 -> -1.0, 32767 -> ~0.99997, 0 -> 0.0.
+
     const auto bytes = buildPcm16Wav(1, 44100, {-32768, 0, 32767});
     const std::string path = writeTempFile(bytes, "wav_file_test_mono.wav");
 
@@ -91,7 +89,7 @@ TEST_F(WavFileTest, ParsesMonoPcm16SamplesExactly) {
 }
 
 TEST_F(WavFileTest, DeinterleavesStereoSamplesIntoSeparateChannels) {
-    // Frame 0: L=16384(0.5), R=-16384(-0.5). Frame 1: L=8192(0.25), R=0.
+
     const auto bytes = buildPcm16Wav(2, 48000, {16384, -16384, 8192, 0});
     const std::string path = writeTempFile(bytes, "wav_file_test_stereo.wav");
 
@@ -127,5 +125,5 @@ TEST_F(WavFileTest, RejectsAFileThatIsNotRiffWave) {
     EXPECT_FALSE(error.empty());
 }
 
-}  // namespace
-}  // namespace daw::infrastructure::filesystem
+}
+}

@@ -90,7 +90,7 @@ TEST_F(ProjectBuilderTest, TwoTracksPlaySimultaneouslySummedOnMaster) {
     buildProject(project, master, engine_, mixer_, stretch_, nullptr);
     ASSERT_TRUE(engine_.build()) << engine_.lastErrorMessage();
 
-    process(1.0);  // both tracks active: summed on the shared master
+    process(1.0);
     for (float s : outputL_) {
         EXPECT_NEAR(s, 0.5f, 1e-5f);
     }
@@ -127,9 +127,9 @@ TEST_F(ProjectBuilderTest, MutingOneTrackChannelSilencesOnlyThatTrack) {
 
     process(1.0);
     for (float s : outputL_) {
-        EXPECT_NEAR(s, 0.3f, 1e-5f);  // only Bass audible
+        EXPECT_NEAR(s, 0.3f, 1e-5f);
     }
 }
 
-}  // namespace
-}  // namespace daw::application
+}
+}

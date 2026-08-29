@@ -26,7 +26,7 @@ std::shared_ptr<AudioSampleBuffer> makeRampBuffer(std::size_t numFrames, std::si
 }
 
 TEST(ClipPlayerNodeTest, SilentBeforeClipStart) {
-    ClipPlayerNode node(makeRampBuffer(100), /*clipStartPositionSeconds=*/1.0, /*loop=*/false);
+    ClipPlayerNode node(makeRampBuffer(100), 1.0, false);
     std::vector<float> output(10, -99.0f);
     std::vector<float*> outputs{output.data()};
 
@@ -34,7 +34,7 @@ TEST(ClipPlayerNodeTest, SilentBeforeClipStart) {
     context.outputs = std::span<float* const>(outputs.data(), outputs.size());
     context.numFrames = 10;
     context.sampleRate = kSampleRate;
-    context.transport.positionSeconds = 0.0;  // clip hasn't started yet
+    context.transport.positionSeconds = 0.0;
 
     node.process(context);
     for (float sample : output) {
@@ -43,7 +43,7 @@ TEST(ClipPlayerNodeTest, SilentBeforeClipStart) {
 }
 
 TEST(ClipPlayerNodeTest, PlaysBufferContentDuringActiveRange) {
-    ClipPlayerNode node(makeRampBuffer(100), /*clipStartPositionSeconds=*/0.0, /*loop=*/false);
+    ClipPlayerNode node(makeRampBuffer(100), 0.0, false);
     std::vector<float> output(10, -99.0f);
     std::vector<float*> outputs{output.data()};
 
@@ -60,7 +60,7 @@ TEST(ClipPlayerNodeTest, PlaysBufferContentDuringActiveRange) {
 }
 
 TEST(ClipPlayerNodeTest, SilentAfterClipEndWhenNotLooping) {
-    ClipPlayerNode node(makeRampBuffer(100), /*clipStartPositionSeconds=*/0.0, /*loop=*/false);
+    ClipPlayerNode node(makeRampBuffer(100), 0.0, false);
     std::vector<float> output(10, -99.0f);
     std::vector<float*> outputs{output.data()};
 
@@ -68,7 +68,7 @@ TEST(ClipPlayerNodeTest, SilentAfterClipEndWhenNotLooping) {
     context.outputs = std::span<float* const>(outputs.data(), outputs.size());
     context.numFrames = 10;
     context.sampleRate = kSampleRate;
-    // 100 frames at 48kHz = ~2.08ms; well past that, buffer is exhausted.
+
     context.transport.positionSeconds = 1.0;
 
     node.process(context);
@@ -79,10 +79,8 @@ TEST(ClipPlayerNodeTest, SilentAfterClipEndWhenNotLooping) {
 
 TEST(ClipPlayerNodeTest, LoopingWrapsReadIndexModuloBufferLength) {
     constexpr std::size_t kBufferFrames = 10;
-    ClipPlayerNode node(makeRampBuffer(kBufferFrames), /*clipStartPositionSeconds=*/0.0, /*loop=*/true);
+    ClipPlayerNode node(makeRampBuffer(kBufferFrames), 0.0, true);
 
-    // A block spanning 25 frames at buffer's own sample rate: 2.5 full
-    // cycles of the 10-frame ramp.
     std::vector<float> output(25, -99.0f);
     std::vector<float*> outputs{output.data()};
 
@@ -99,18 +97,12 @@ TEST(ClipPlayerNodeTest, LoopingWrapsReadIndexModuloBufferLength) {
 }
 
 TEST(ClipPlayerNodeTest, RepeatedBlockAdvanceNeverDuplicatesOrSkipsASample) {
-    // Mirrors how Transport::advance() actually accumulates position:
-    // positionSeconds += numFrames/sampleRate every block, summed in
-    // double. At matched sample rates this must read every source index
-    // exactly once, in order — a truncating (rather than rounding) index
-    // computation lands one sample short whenever accumulated
-    // floating-point error nudges an exact integer position just below it.
-    // See ARCHITECTURE.md Fase 9 Design Review, difetto C3.
+
     constexpr std::size_t kBlockFrames = 512;
     constexpr std::size_t kNumBlocks = 200;
     constexpr std::size_t kTotalFrames = kBlockFrames * kNumBlocks;
 
-    ClipPlayerNode node(makeRampBuffer(kTotalFrames), /*clipStartPositionSeconds=*/0.0, /*loop=*/false);
+    ClipPlayerNode node(makeRampBuffer(kTotalFrames), 0.0, false);
 
     double positionSeconds = 0.0;
     for (std::size_t block = 0; block < kNumBlocks; ++block) {
@@ -135,7 +127,7 @@ TEST(ClipPlayerNodeTest, RepeatedBlockAdvanceNeverDuplicatesOrSkipsASample) {
 }
 
 TEST(ClipPlayerNodeTest, MultiChannelOutputReadsEachChannelIndependently) {
-    ClipPlayerNode node(makeRampBuffer(50, 2), /*clipStartPositionSeconds=*/0.0, /*loop=*/false);
+    ClipPlayerNode node(makeRampBuffer(50, 2), 0.0, false);
     EXPECT_EQ(node.numOutputChannels(), 2u);
 
     std::vector<float> outputA(5, -99.0f);
@@ -155,5 +147,5 @@ TEST(ClipPlayerNodeTest, MultiChannelOutputReadsEachChannelIndependently) {
     }
 }
 
-}  // namespace
-}  // namespace daw::core::graph::nodes
+}
+}

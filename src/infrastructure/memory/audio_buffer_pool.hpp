@@ -9,11 +9,6 @@ namespace daw::infrastructure::memory {
 
 class AudioBufferPool;
 
-// RAII handle for a buffer acquired from an AudioBufferPool. Move-only:
-// returns its slot to the pool on destruction. A default-constructed,
-// moved-from, or "pool exhausted" handle is empty — callers must check
-// valid()/operator bool() before using it, exactly like an empty
-// std::optional.
 class PooledBuffer {
 public:
     PooledBuffer() noexcept = default;
@@ -52,17 +47,6 @@ private:
     std::span<float> data_;
 };
 
-// Fixed-size pool of preallocated float buffers, each `bufferCapacityFrames`
-// samples long. All allocation happens in the constructor, off the audio
-// thread; acquire() afterwards never allocates.
-//
-// Realtime-safety invariant: acquire() and PooledBuffer's release-on-
-// destruction are only ever called from a single thread — the audio thread
-// — which is why the free list below is a plain, unsynchronized stack
-// rather than a lock-free structure (there is no concurrency to guard
-// against yet). If a future phase needs a second thread — e.g. offline or
-// background rendering — to draw from the same pool, this class must be
-// revisited; it is not safe for that today.
 class AudioBufferPool {
 public:
     AudioBufferPool(std::size_t bufferCapacityFrames, std::size_t numBuffers)
@@ -73,9 +57,6 @@ public:
         }
     }
 
-    // Returns an empty PooledBuffer if the pool is exhausted; never
-    // allocates. Callers must treat exhaustion as "skip this block", never
-    // as a reason to allocate a fallback buffer.
     [[nodiscard]] PooledBuffer acquire() noexcept {
         if (freeSlots_.empty()) {
             return PooledBuffer{};
@@ -105,4 +86,4 @@ inline void PooledBuffer::release() noexcept {
     }
 }
 
-}  // namespace daw::infrastructure::memory
+}

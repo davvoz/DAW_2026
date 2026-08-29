@@ -14,4 +14,4 @@ double computeElasticLoopStretchRatio(const daw::core::warping::WarpMarkerTrack&
     return targetDurationSeconds / naturalDuration;
 }
 
-}  // namespace daw::core::looping
+}

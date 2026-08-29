@@ -16,4 +16,4 @@ double LoopCursor::wrap(double rawPosition) const noexcept {
     return region_.startPosition + offset;
 }
 
-}  // namespace daw::core::looping
+}

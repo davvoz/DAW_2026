@@ -52,7 +52,7 @@ TEST(LoopCrossfadeTest, HeadOnlyProducesAMonotonicallyIncreasingSineFade) {
 TEST(LoopCrossfadeTest, ZeroLengthDoesNothing) {
     const std::vector<float> empty;
     std::vector<float> output;
-    applyEqualPowerCrossfade(empty, empty, output);  // must not crash
+    applyEqualPowerCrossfade(empty, empty, output);
     EXPECT_TRUE(output.empty());
 }
 
@@ -64,5 +64,5 @@ TEST(LoopCrossfadeTest, SingleSampleDoesNotDivideByZero) {
     EXPECT_TRUE(std::isfinite(output[0]));
 }
 
-}  // namespace
-}  // namespace daw::dsp::looping
+}
+}

@@ -18,7 +18,7 @@ std::optional<double> BpmEstimator::estimateBpm(std::span<const float> noveltyFu
     const auto maxLagWanted = static_cast<std::size_t>(frameRate * 60.0 / config_.minBpm);
 
     if (minLag >= noveltyFunction.size()) {
-        return std::nullopt;  // too short to contain even one period at maxBpm
+        return std::nullopt;
     }
     const std::size_t maxLag = std::min(maxLagWanted, noveltyFunction.size() - 1);
     if (maxLag <= minLag) {
@@ -31,14 +31,6 @@ std::optional<double> BpmEstimator::estimateBpm(std::span<const float> noveltyFu
     }
     mean /= static_cast<double>(noveltyFunction.size());
 
-    // Deliberately NOT normalized by the number of overlapping samples at
-    // each lag: for a signal with strong regular periodicity at the true
-    // period T, every integer multiple of T (2T, 3T, ...) is also
-    // technically periodic, so a *normalized* autocorrelation can score
-    // multiples of T just as high as T itself — the classic octave-error
-    // trap. Leaving the raw (unnormalized) sum means shorter lags have
-    // more overlapping sample pairs contributing, which naturally biases
-    // the result toward the fundamental period instead of its multiples.
     std::size_t bestLag = minLag;
     double bestScore = -std::numeric_limits<double>::infinity();
     for (std::size_t lag = minLag; lag <= maxLag; ++lag) {
@@ -56,4 +48,4 @@ std::optional<double> BpmEstimator::estimateBpm(std::span<const float> noveltyFu
     return 60.0 * frameRate / static_cast<double>(bestLag);
 }
 
-}  // namespace daw::dsp::warping
+}

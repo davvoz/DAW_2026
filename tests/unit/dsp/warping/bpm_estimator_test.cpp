@@ -26,7 +26,7 @@ TEST(BpmEstimatorTest, ReturnsNulloptForZeroHopSize) {
 TEST(BpmEstimatorTest, EstimatesKnownTempoFromASyntheticClickTrack) {
     constexpr double bpm = 120.0;
     constexpr double beatPeriodSeconds = 60.0 / bpm;
-    constexpr double durationSeconds = 8.0;  // 16 beats: enough periods for the fundamental to dominate
+    constexpr double durationSeconds = 8.0;
     const std::size_t numSamples = static_cast<std::size_t>(kSampleRate * durationSeconds);
     std::vector<float> signal(numSamples, 0.0f);
     for (double t = 0.0; t < durationSeconds; t += beatPeriodSeconds) {
@@ -47,5 +47,5 @@ TEST(BpmEstimatorTest, EstimatesKnownTempoFromASyntheticClickTrack) {
     EXPECT_NEAR(*estimated, bpm, 2.0);
 }
 
-}  // namespace
-}  // namespace daw::dsp::warping
+}
+}

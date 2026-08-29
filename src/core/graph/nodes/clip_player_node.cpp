@@ -23,12 +23,6 @@ void ClipPlayerNode::process(const AudioBlockContext& context) noexcept {
         return;
     }
 
-    // Index of frame 0 of this block within the buffer. Assumes
-    // buffer_->sampleRate == context.sampleRate (decisione 6, Fase 9: no
-    // resampling in this phase), so each subsequent output frame advances
-    // the source index by exactly 1 — never a fractional ratio, which
-    // would silently turn this into an undeclared nearest-neighbor
-    // resampler.
     const double baseIndexExact =
         (context.transport.positionSeconds - clipStartPositionSeconds_) * buffer_->sampleRate;
 
@@ -38,12 +32,7 @@ void ClipPlayerNode::process(const AudioBlockContext& context) noexcept {
         bool silent = frameIndexExact < 0.0;
         std::size_t sourceIndex = 0;
         if (!silent) {
-            // Round to the nearest sample rather than truncating: a
-            // truncating cast lands one sample short whenever
-            // floating-point error pushes an exact integer position a
-            // hair below it — measured as ~7% of samples reading the
-            // wrong index in a typical block, audible as broadband jitter
-            // noise. See ARCHITECTURE.md Fase 9 Design Review, difetto C3.
+
             const auto rawIndex = static_cast<std::size_t>(std::llround(frameIndexExact));
             if (loop_) {
                 sourceIndex = rawIndex % totalFrames;
@@ -60,4 +49,4 @@ void ClipPlayerNode::process(const AudioBlockContext& context) noexcept {
     }
 }
 
-}  // namespace daw::core::graph::nodes
+}

@@ -38,11 +38,6 @@ using Steinberg::Vst::PlugProvider;
 using Steinberg::Vst::ProcessSetup;
 using Steinberg::Vst::SpeakerArrangement;
 
-// String128 is UTF-16 (char16); every parameter/class name this adapter
-// deals with (Steinberg's own sample plug-ins, and the great majority of
-// real ones) is plain ASCII, so a narrowing copy is sufficient here — this
-// is a display label for logs/UI, not something round-tripped back through
-// the VST3 API.
 std::string narrow(const Steinberg::Vst::TChar* wide) {
     std::string result;
     for (int i = 0; i < 128 && wide[i] != 0; ++i) {
@@ -52,7 +47,7 @@ std::string narrow(const Steinberg::Vst::TChar* wide) {
     return result;
 }
 
-}  // namespace
+}
 
 struct Vst3PluginInstance::Impl {
     struct PendingChange {
@@ -74,10 +69,10 @@ struct Vst3PluginInstance::Impl {
 
     std::unique_ptr<HostProcessData> processData;
     std::unique_ptr<ParameterChanges> inputParameterChanges;
-    std::unique_ptr<ParameterChanges> outputParameterChanges;  // discarding sink, no consumer yet
+    std::unique_ptr<ParameterChanges> outputParameterChanges;
 
     std::vector<daw::core::plugin_host::ParameterInfo> parameterInfos;
-    std::vector<PendingChange> pending;  // realtime pending-value buffer, see setParameterRealtime()
+    std::vector<PendingChange> pending;
 
     ~Impl() {
         if (audioProcessor && active) {
@@ -118,9 +113,6 @@ std::unique_ptr<Vst3PluginInstance> Vst3PluginInstance::create(std::shared_ptr<V
         return nullptr;
     }
 
-    // Exactly one stereo input bus and one stereo output bus — sidechain/
-    // multi-bus is explicitly out of scope this phase (ARCHITECTURE.md
-    // Fase 10, decisione 6): reject cleanly rather than half-support it.
     if (impl.component->getBusCount(kAudio, kInput) != 1 || impl.component->getBusCount(kAudio, kOutput) != 1) {
         error = "plug-in does not expose exactly one audio input bus and one audio output bus";
         return nullptr;
@@ -158,11 +150,7 @@ std::unique_ptr<Vst3PluginInstance> Vst3PluginInstance::create(std::shared_ptr<V
     impl.name = provider->getClassInfo().name();
 
     impl.processData = std::make_unique<HostProcessData>();
-    // bufferSamples=0: only the AudioBusBuffers *structure* is set up here;
-    // channel pointers are assigned per block directly from
-    // AudioBlockContext (see process()) — no buffer ownership/allocation
-    // by this class, same "reserve structure once, point at caller's
-    // buffers every block" discipline as every other node in this codebase.
+
     impl.processData->prepare(*impl.component, 0, kSample32);
 
     if (impl.controller) {
@@ -177,7 +165,7 @@ std::unique_ptr<Vst3PluginInstance> Vst3PluginInstance::create(std::shared_ptr<V
             daw::core::plugin_host::ParameterInfo coreInfo;
             coreInfo.id = static_cast<daw::core::graph::NodeParameterId>(info.id);
             coreInfo.name = narrow(info.title);
-            coreInfo.minValue = 0.0f;  // VST3 parameters are always normalized [0,1]
+            coreInfo.minValue = 0.0f;
             coreInfo.maxValue = 1.0f;
             coreInfo.defaultValue = static_cast<float>(info.defaultNormalizedValue);
             impl.parameterInfos.push_back(coreInfo);
@@ -185,12 +173,6 @@ std::unique_ptr<Vst3PluginInstance> Vst3PluginInstance::create(std::shared_ptr<V
         }
     }
 
-    // Both pre-sized to numParameters so addParameterData()'s reuse path
-    // never allocates on the audio thread (see ARCHITECTURE.md Fase 10,
-    // decisione 5) — outputParameterChanges has no reader yet (no
-    // automation write-back until Fase 13), but a plugin is still free to
-    // call addParameterData on it during process(), and that must stay
-    // allocation-free too, not just the input side.
     impl.inputParameterChanges = std::make_unique<ParameterChanges>(static_cast<int32>(impl.parameterInfos.size()));
     impl.outputParameterChanges = std::make_unique<ParameterChanges>(static_cast<int32>(impl.parameterInfos.size()));
 
@@ -222,9 +204,7 @@ void Vst3PluginInstance::setParameterRealtime(daw::core::graph::NodeParameterId 
             return;
         }
     }
-    // Unrecognized parameter id: ignored by convention, not an error — same
-    // contract every IAudioGraphNode::setParameterRealtime() already
-    // documents (see i_audio_graph_node.hpp).
+
 }
 
 std::uint32_t Vst3PluginInstance::numInputChannels() const noexcept { return impl_->numChannels; }
@@ -233,14 +213,6 @@ std::uint32_t Vst3PluginInstance::numOutputChannels() const noexcept { return im
 void Vst3PluginInstance::process(const daw::core::graph::AudioBlockContext& context) noexcept {
     Impl& impl = *impl_;
 
-    // Flush this block's pending parameter changes into the VST3 queue.
-    // Both setParameterRealtime() and process() are audio-thread-only and
-    // always called from the same thread in this codebase (GraphEngine
-    // drains the command queue and walks nodes from one callback), so this
-    // is same-thread sequential state, not a cross-thread handoff — see
-    // ARCHITECTURE.md Fase 10, decisione 5. The audio thread never calls
-    // IEditController here, only this queue: the sanctioned VST3
-    // realtime-automation path.
     impl.inputParameterChanges->clearQueue();
     impl.outputParameterChanges->clearQueue();
     for (auto& change : impl.pending) {
@@ -292,4 +264,4 @@ void Vst3PluginInstance::process(const daw::core::graph::AudioBlockContext& cont
     impl.audioProcessor->process(data);
 }
 
-}  // namespace daw::infrastructure::plugin_formats::vst3
+}

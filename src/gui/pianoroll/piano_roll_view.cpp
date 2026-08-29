@@ -19,13 +19,12 @@ bool isBlackKey(std::uint8_t pitch) noexcept {
     constexpr bool kBlack[12] = {false, true, false, true, false, false, true, false, true, false, true, false};
     return kBlack[pitch % 12];
 }
-}  // namespace
+}
 
 PianoRollView::PianoRollView(PianoRollGridSettings settings) : settings_(settings) {}
 
 void PianoRollView::draw(MidiClip& clip) {
-    // Defensive: a caller (main.cpp's "Cancella tutto") may clear
-    // clip.notes directly, outside of this view's own add/delete paths.
+
     if (selectedIndex_.has_value() && *selectedIndex_ >= clip.notes.size()) {
         selectedIndex_.reset();
     }
@@ -38,7 +37,6 @@ void PianoRollView::draw(MidiClip& clip) {
     const int numRows = static_cast<int>(settings_.highestPitch) - static_cast<int>(settings_.lowestPitch) + 1;
     const float rowHeight = numRows > 0 ? canvasSize.y / static_cast<float>(numRows) : canvasSize.y;
 
-    // Background + per-row key shading.
     drawList->AddRectFilled(canvasPos, ImVec2(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y),
                              IM_COL32(24, 24, 28, 255));
     for (int pitch = settings_.lowestPitch; pitch <= settings_.highestPitch; ++pitch) {
@@ -50,7 +48,6 @@ void PianoRollView::draw(MidiClip& clip) {
                                  IM_COL32(18, 18, 21, 255));
     }
 
-    // Grid lines: vertical per grid step (brighter every 4 beats), horizontal per row.
     if (settings_.gridResolutionBeats > 0.0) {
         for (double beat = 0.0; beat <= settings_.visibleBeats + 1e-9; beat += settings_.gridResolutionBeats) {
             const float x = beatToX(beat, canvasPos.x, canvasSize.x, settings_);
@@ -66,9 +63,6 @@ void PianoRollView::draw(MidiClip& clip) {
     drawList->AddRect(canvasPos, ImVec2(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y),
                        IM_COL32(100, 100, 112, 255));
 
-    // Catch-all button for click-to-add — drawn first so any note button
-    // drawn on top of it (below) claims hover/clicks at that pixel instead,
-    // the standard ImGui overlay idiom.
     ImGui::SetCursorScreenPos(canvasPos);
     ImGui::InvisibleButton("piano_roll_canvas", canvasSize);
     const bool addNoteRequested = ImGui::IsItemClicked(ImGuiMouseButton_Left);
@@ -118,7 +112,7 @@ void PianoRollView::draw(MidiClip& clip) {
     }
 
     if (!notesToDelete.empty()) {
-        // Erase back-to-front so earlier indices stay valid.
+
         for (auto it = notesToDelete.rbegin(); it != notesToDelete.rend(); ++it) {
             clip.notes.erase(clip.notes.begin() + static_cast<std::ptrdiff_t>(*it));
         }
@@ -159,4 +153,4 @@ void PianoRollView::draw(MidiClip& clip) {
     ImGui::SetCursorScreenPos(ImVec2(canvasPos.x, canvasPos.y + canvasSize.y));
 }
 
-}  // namespace daw::gui::pianoroll
+}

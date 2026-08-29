@@ -6,7 +6,7 @@
 namespace daw::gui::waveform_editor {
 
 double warpAudioTimeToBeat(std::span<const EditableWarpMarker> markers, double audioTimeSeconds) {
-    std::size_t segmentStart = markers.size() - 2;  // default: last segment (extrapolate past the end)
+    std::size_t segmentStart = markers.size() - 2;
     for (std::size_t i = 0; i + 1 < markers.size(); ++i) {
         if (audioTimeSeconds <= markers[i + 1].audioTimeSeconds) {
             segmentStart = i;
@@ -21,7 +21,7 @@ double warpAudioTimeToBeat(std::span<const EditableWarpMarker> markers, double a
 }
 
 double warpBeatToAudioTime(std::span<const EditableWarpMarker> markers, double beatPosition) {
-    std::size_t segmentStart = markers.size() - 2;  // default: last segment (extrapolate past the end)
+    std::size_t segmentStart = markers.size() - 2;
     for (std::size_t i = 0; i + 1 < markers.size(); ++i) {
         if (beatPosition <= markers[i + 1].beatPosition) {
             segmentStart = i;
@@ -113,4 +113,4 @@ std::vector<WaveformColumn> computeWaveformColumns(std::span<const float> sample
     return columns;
 }
 
-}  // namespace daw::gui::waveform_editor
+}

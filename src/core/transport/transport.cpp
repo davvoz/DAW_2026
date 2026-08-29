@@ -31,4 +31,4 @@ AdvanceResult Transport::advance(std::uint32_t numFrames, double sampleRate,
     return AdvanceResult{windowStart, positionSeconds_, didLoop};
 }
 
-}  // namespace daw::core::transport
+}

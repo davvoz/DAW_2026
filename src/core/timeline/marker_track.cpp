@@ -33,4 +33,4 @@ void MarkerTrack::moveMarker(std::size_t index, double newBeatPosition) {
     sortMarkers();
 }
 
-}  // namespace daw::core::timeline
+}

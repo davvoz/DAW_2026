@@ -27,4 +27,4 @@ std::string openWavFileDialog() {
     return result;
 }
 
-}  // namespace daw::gui::common
+}

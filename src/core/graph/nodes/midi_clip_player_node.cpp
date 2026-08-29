@@ -47,11 +47,6 @@ void MidiClipPlayerNode::process(const AudioBlockContext& context) noexcept {
 
     const MidiClip& clip = *impl_->clip;
 
-    // Transport-synced when the caller supplies a valid musical position
-    // (the correct path once a real Transport is wired in); otherwise
-    // free-running on our own sample counter so this node is still audible
-    // today, when AudioEngine always passes a default TransportSnapshot —
-    // see ARCHITECTURE.md Fase 12, decisione 5.
     double tempoBpm;
     double blockStartBeat;
     if (context.transport.musicalPositionValid && context.transport.tempoValid) {
@@ -70,13 +65,9 @@ void MidiClipPlayerNode::process(const AudioBlockContext& context) noexcept {
     const double beatsPerSample = (tempoBpm / 60.0) / context.sampleRate;
     const double blockEndBeat = blockStartBeat + static_cast<double>(context.numFrames) * beatsPerSample;
 
-    // Clip-local coordinates, so clip.notes[i].startBeat compares directly.
     const double localBlockStartBeat = blockStartBeat - clip.startPositionBeats;
     const double localBlockEndBeat = blockEndBeat - clip.startPositionBeats;
 
-    // 1. Release voices whose scheduled off-beat has arrived this block
-    // (block granularity — the release ramp is gradual, so this is far
-    // less audible than sample-accurate onset would be; see decisione 5).
     for (std::uint32_t v = 0; v < kMaxVoices; ++v) {
         if (impl_->voiceOffScheduled[v] && impl_->voiceOffBeat[v] < localBlockEndBeat) {
             impl_->voices[v].noteOff();
@@ -84,7 +75,6 @@ void MidiClipPlayerNode::process(const AudioBlockContext& context) noexcept {
         }
     }
 
-    // 2. Trigger new notes, sample-accurate onset within the block.
     std::array<std::uint32_t, kMaxVoices> startOffset{};
     startOffset.fill(0);
 
@@ -94,13 +84,7 @@ void MidiClipPlayerNode::process(const AudioBlockContext& context) noexcept {
         if (noteBeat >= localBlockEndBeat) {
             break;
         }
-        // clip.lengthBeats, when set, is a hard trigger cutoff: notes are
-        // sorted by startBeat, so once one falls at/after it every
-        // remaining note does too (this is a break, not a skip-and-
-        // continue). Already-triggered notes still ring out to their own
-        // note.durationBeats — same block-granularity, no-hard-cut
-        // convention this node already applies at a loop boundary (see
-        // decisione 5/6, class comment).
+
         if (clip.lengthBeats.has_value() && noteBeat >= *clip.lengthBeats) {
             break;
         }
@@ -113,9 +97,7 @@ void MidiClipPlayerNode::process(const AudioBlockContext& context) noexcept {
             }
         }
         if (slot == kMaxVoices) {
-            // No free voice: steal deterministically (round-robin), no
-            // perceptual heuristic — acceptable for a verification synth
-            // with generous polyphony (decisione 5).
+
             slot = static_cast<std::uint32_t>(impl_->stealCursor % kMaxVoices);
             ++impl_->stealCursor;
         }
@@ -140,7 +122,6 @@ void MidiClipPlayerNode::process(const AudioBlockContext& context) noexcept {
         }
     }
 
-    // 3. Render every active voice from its (possibly mid-block) start offset.
     for (std::uint32_t v = 0; v < kMaxVoices; ++v) {
         if (impl_->voices[v].isActive()) {
             const std::uint32_t offset = startOffset[v];
@@ -149,9 +130,7 @@ void MidiClipPlayerNode::process(const AudioBlockContext& context) noexcept {
         }
     }
 
-    // 4. CC7 (channel volume) as a block-granularity gain — no sample-
-    // accurate automation this phase (decisione 4, Fase 13's job).
-    const auto ccValue = daw::core::midi::ccValueAtBeat(clip.ccEvents, /*controller=*/7, /*channel=*/0,
+    const auto ccValue = daw::core::midi::ccValueAtBeat(clip.ccEvents, 7, 0,
                                                           localBlockStartBeat);
     const float ccGain = ccValue.has_value() ? static_cast<float>(*ccValue) / 127.0f : 1.0f;
     if (ccGain != 1.0f) {
@@ -163,4 +142,4 @@ void MidiClipPlayerNode::process(const AudioBlockContext& context) noexcept {
     impl_->freeRunningSamplePosition += context.numFrames;
 }
 
-}  // namespace daw::core::graph::nodes
+}

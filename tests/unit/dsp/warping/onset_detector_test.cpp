@@ -53,5 +53,5 @@ TEST(OnsetDetectorTest, NoveltyFunctionLengthMatchesExpectedFrameCount) {
     EXPECT_EQ(novelty.size(), (signal.size() + 512 - 1) / 512);
 }
 
-}  // namespace
-}  // namespace daw::dsp::warping
+}
+}

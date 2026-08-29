@@ -11,4 +11,4 @@ double nextQuantizedBeat(double beatPosition, double gridResolutionBeats) noexce
     return std::ceil(beatPosition / gridResolutionBeats) * gridResolutionBeats;
 }
 
-}  // namespace daw::core::looping
+}

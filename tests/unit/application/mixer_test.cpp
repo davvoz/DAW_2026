@@ -23,9 +23,6 @@ constexpr std::uint32_t kMaxFramesPerBlock = 256;
 constexpr std::uint32_t kNumFrames = 32;
 constexpr double kSampleRate = 48000.0;
 
-// Constant-value source, any channel count — makes summed/panned/muted
-// results exactly predictable, same style as GraphEngineTest's own
-// ConstantSourceNode.
 class ConstantSourceNode final : public IAudioGraphNode {
 public:
     ConstantSourceNode(std::uint32_t numChannels, float value) : numChannels_(numChannels), value_(value) {}
@@ -75,12 +72,11 @@ protected:
     std::vector<float*> outputPointers_;
 };
 
-// Equal-power center pan (PanNode's default): cos(pi/4) == sin(pi/4).
 constexpr float kCenterPanGain = 0.70710678f;
 
 TEST_F(MixerTest, MonoChannelGetsPannedToCenterByDefault) {
     const MixerBusId master = mixer_.addMasterBus("Master", 2);
-    const MixerChannelId channel = mixer_.addChannel("Track 1", /*numInputChannels=*/1, master);
+    const MixerChannelId channel = mixer_.addChannel("Track 1", 1, master);
     engine_.connect(engine_.addNode(std::make_unique<ConstantSourceNode>(1, 0.5f)), mixer_.channelInput(channel));
     ASSERT_TRUE(engine_.build()) << engine_.lastErrorMessage();
 
@@ -94,12 +90,11 @@ TEST_F(MixerTest, MonoChannelGetsPannedToCenterByDefault) {
 
 TEST_F(MixerTest, StereoChannelHasNoPanNodeAndPassesThroughAtUnityGain) {
     const MixerBusId master = mixer_.addMasterBus("Master", 2);
-    const MixerChannelId channel = mixer_.addChannel("Stereo In", /*numInputChannels=*/2, master);
+    const MixerChannelId channel = mixer_.addChannel("Stereo In", 2, master);
     const auto source = engine_.addNode(std::make_unique<ConstantSourceNode>(2, 0.5f));
     engine_.connect(source, mixer_.channelInput(channel));
     ASSERT_TRUE(engine_.build()) << engine_.lastErrorMessage();
 
-    // setChannelPan() must be a documented no-op: there is no PanNode to address.
     EXPECT_TRUE(mixer_.setChannelPan(channel, 1.0f).empty());
 
     process();
@@ -169,22 +164,21 @@ TEST_F(MixerTest, SendTapsChannelOutputIntoAnAuxBusWithoutRemovingItFromThePrima
     const MixerBusId aux = mixer_.addBus("Aux", 2, master);
     const MixerChannelId channel = mixer_.addChannel("Track 1", 2, master);
     engine_.connect(engine_.addNode(std::make_unique<ConstantSourceNode>(2, 0.5f)), mixer_.channelInput(channel));
-    const auto send = mixer_.addSend(channel, aux, /*levelDb=*/0.0f);  // 0dB = unity
+    const auto send = mixer_.addSend(channel, aux, 0.0f);
     ASSERT_TRUE(engine_.build()) << engine_.lastErrorMessage();
 
     process();
-    // Primary path (0.5, unity channel gain) + send path (0.5 tapped at
-    // unity, through the aux bus at unity) both reach master: 0.5 + 0.5.
+
     for (std::size_t i = 0; i < kNumFrames; ++i) {
         EXPECT_NEAR(outputL_[i], 1.0f, 1e-5f);
     }
 
-    apply(mixer_.setSendLevelDb(send, -100.0f));  // effectively off
+    apply(mixer_.setSendLevelDb(send, -100.0f));
     process();
     for (std::size_t i = 0; i < kNumFrames; ++i) {
         EXPECT_NEAR(outputL_[i], 0.5f, 1e-4f) << "primary path alone once the send is turned down";
     }
 }
 
-}  // namespace
-}  // namespace daw::application
+}
+}

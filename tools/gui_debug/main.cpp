@@ -1,19 +1,3 @@
-// Ad-hoc debug/status tool for Fase 9 (Clip Engine). NOT the project's real
-// GUI (that's src/gui/, Fase 14 — scoped to a minimal piano roll so far) —
-// this window exists only so the engine built so far can be seen and heard
-// while still under Design Review, using the real
-// prepareClipBuffer()/ClipPlayerNode()/GraphEngine()/RtAudioDeviceIO()
-// path, not a mock. See tools/CMakeLists.txt.
-//
-// One documented shortcut: AudioEngine (application/audio_engine.cpp)
-// currently always passes a default TransportSnapshot{} to GraphEngine, a
-// placeholder until a future ProjectManager unifies it with Transport (see
-// ARCHITECTURE.md Fase 9, decisione 4). That means AudioEngine itself can't
-// yet drive continuous clip playback. This tool drives GraphEngine directly
-// instead, tracking its own playhead exactly the way that future owner
-// eventually will — the same substitution, made early, only so this window
-// can produce real, moving audio.
-
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -52,11 +36,6 @@ namespace {
 
 constexpr double kSampleRate = 44100.0;
 
-// Drives GraphEngine with its own playhead (see file header comment) and
-// exposes it to the GUI thread. onAudioBlock() runs on the real-time audio
-// thread: no allocation, no lock — only relaxed atomics, the same
-// realtime-safety contract every other IAudioCallback in this codebase
-// follows.
 class DebugAudioCallback final : public daw::core::audio_io::IAudioCallback {
 public:
     explicit DebugAudioCallback(daw::application::GraphEngine& graphEngine) : graphEngine_(graphEngine) {}
@@ -94,9 +73,6 @@ private:
     std::atomic<bool> playing_{false};
 };
 
-// A warp marker being edited in the GUI, kept as plain doubles (not
-// daw::core::warping::WarpMarker) so the UI list doesn't depend on
-// WarpMarkerTrack's own storage/sorting until the user hits Render.
 struct EditableWarpMarker {
     double audioTimeSeconds{0.0};
     double beatPosition{0.0};
@@ -110,12 +86,9 @@ struct UiState {
     bool loop{true};
     float gainDb{-6.0f};
     std::vector<EditableWarpMarker> warpMarkers;
-    std::string loadedFilePath;  // empty = synthetic tone
+    std::string loadedFilePath;
 };
 
-// Native "Open" dialog. No parent HWND (this app runs in the console
-// subsystem, see tools/CMakeLists.txt) — a minor cosmetic gap, not a
-// functional one.
 std::string openWavFileDialog() {
     wchar_t fileBuffer[MAX_PATH] = L"";
     OPENFILENAMEW ofn{};
@@ -136,18 +109,6 @@ std::string openWavFileDialog() {
     return result;
 }
 
-// Downsampled min/max waveform drawn into a fixed-height canvas. Shared by
-// both the source (pre-warp) and rendered (post-warp) panels — the point
-// is to see gross shape and alignment, not precise measurement, that's
-// what the unit tests are for.
-// `activeWidth` (<= canvasSize.x) is how many pixels the buffer's own
-// duration occupies, relative to some shared reference duration (see
-// drawTwoWaveformsToScale) — this is what makes a real time-stretch
-// visible: two waveforms auto-fit independently to the same canvas width
-// always look alike regardless of how much they were actually stretched,
-// since each just gets squeezed/stretched to fill its own panel. Locking
-// both to one pixels-per-second scale instead makes the shorter one
-// visibly narrower.
 void drawWaveformLine(const daw::core::clip::AudioSampleBuffer* buffer, ImVec2 canvasPos, ImVec2 canvasSize,
                        float activeWidth, ImU32 color) {
     if (buffer == nullptr || buffer->numFrames() == 0 || activeWidth <= 1.0f) return;
@@ -191,12 +152,6 @@ void drawCanvasFrame(ImVec2 canvasPos, ImVec2 canvasSize) {
                        IM_COL32(80, 80, 90, 255));
 }
 
-// Vertical dashed-looking boundary + label marking where a shorter
-// buffer's real content actually ends within a canvas scaled to a longer
-// shared reference duration (see referenceDurationSeconds throughout this
-// file) — without this, a buffer that's shorter than the reference just
-// trails off into unlabeled empty canvas, which reads as "nothing more to
-// see" rather than "this is genuinely all there is."
 void drawEndBoundaryIfShorterThanCanvas(ImVec2 canvasPos, ImVec2 canvasSize, float activeWidth,
                                          double bufferDurationSeconds) {
     if (activeWidth >= canvasSize.x - 1.0f) return;
@@ -208,19 +163,6 @@ void drawEndBoundaryIfShorterThanCanvas(ImVec2 canvasPos, ImVec2 canvasSize, flo
     drawList->AddText(ImVec2(x + 4.0f, canvasPos.y + 2.0f), IM_COL32(200, 200, 210, 255), label);
 }
 
-// Source (pre-warp) waveform with draggable warp-marker handles: dragging
-// a marker's yellow line updates its audioTimeSeconds in place, clamped so
-// it can never cross its neighbors (WarpMarkerTrack requires markers
-// sorted by audio time). The effect on playback only appears after Render
-// is clicked, same as every other parameter in this tool.
-//
-// `referenceDurationSeconds` is shared with the rendered-output panel
-// (drawRenderedWaveform) so both are drawn at the same pixels-per-second
-// scale: fitting each buffer independently to its own canvas width (the
-// original approach) makes a real time-stretch invisible, since a 5-second
-// clip stretched to 40 seconds would just get squeezed back to fill the
-// same panel either way — the whole point of this side-by-side view is to
-// make that stretch visible.
 void drawSourceWaveformWithMarkers(const daw::core::clip::AudioSampleBuffer* buffer, double durationSeconds,
                                     double referenceDurationSeconds, std::vector<EditableWarpMarker>& markers) {
     const ImVec2 canvasSize(ImGui::GetContentRegionAvail().x, 120.0f);
@@ -308,7 +250,7 @@ void drawProjectStatus() {
     ImGui::TextUnformatted(kStatusText);
 }
 
-}  // namespace
+}
 
 int main() {
     if (glfwInit() == GLFW_FALSE) {

@@ -15,11 +15,7 @@ using daw::infrastructure::memory::PooledBuffer;
 
 GraphEngine::GraphEngine(std::uint32_t maxFramesPerBlock)
     : bufferPool_(maxFramesPerBlock, kMaxTotalOutputBuffers + kMaxChannelsPerStep) {
-    // Reserved once, up front, so addNode()'s push_back never reallocates
-    // afterwards — routeParameterCommand() (audio thread) indexes into this
-    // vector concurrently with addNode() (writer thread), and a
-    // reallocation mid-read would be a data race (see routeParameterCommand()'s
-    // own comment).
+
     nodes_.reserve(kMaxNodesEverAllocated);
     stepOutputBuffers_.reserve(kMaxTotalOutputBuffers);
     stepBufferRange_.reserve(kMaxSteps);
@@ -31,11 +27,7 @@ GraphEngine::GraphEngine(std::uint32_t maxFramesPerBlock)
 NodeId GraphEngine::addNode(std::unique_ptr<IAudioGraphNode> node) {
     if (nodes_.size() >= kMaxNodesEverAllocated) {
         lastError_ = "node capacity exhausted for this session";
-        // Returns an id one past the last valid slot: every consumer
-        // (connect()/disconnect() just store it in edges_, build() and
-        // routeParameterCommand() both bounds-check against the current
-        // count) treats an out-of-range id as stale and ignores it, so
-        // this never dereferences anything invalid — see class comment.
+
         return static_cast<NodeId>(nodes_.size());
     }
     nodes_.push_back(std::move(node));
@@ -68,11 +60,6 @@ bool GraphEngine::build() {
         return false;
     }
 
-    // Reverse adjacency (to -> its producers), used below to find every
-    // node with a path to the master. Edges referencing an out-of-range
-    // index (e.g. one obtained from an addNode() call that hit the fixed
-    // capacity limit, see addNode()) are silently skipped rather than
-    // indexing out of bounds.
     std::vector<std::vector<std::uint32_t>> reverseAdjacency(n);
     for (const auto& [from, to] : edges_) {
         const auto fromIdx = static_cast<std::uint32_t>(from);
@@ -83,13 +70,6 @@ bool GraphEngine::build() {
         reverseAdjacency[toIdx].push_back(fromIdx);
     }
 
-    // Only nodes with a path to the master are part of the live graph — a
-    // node an edit disconnected (see disconnect()) is left out here,
-    // however long ago it was added, rather than erased from `nodes_` (see
-    // class comment). This BFS's producer-closure property is also why the
-    // channel-count validation below never needs to special-case an edge
-    // into a reachable node from an unreachable one: it cannot happen — any
-    // producer of a reachable node is added to `reachable` right here.
     std::vector<bool> reachable(n, false);
     std::vector<std::uint32_t> reachableOrder;
     std::vector<std::uint32_t> queue{static_cast<std::uint32_t>(master_)};
@@ -147,7 +127,7 @@ bool GraphEngine::build() {
         return false;
     }
 
-    std::vector<std::uint32_t> stepIndexForNode(n, 0);  // only meaningful for reachable entries
+    std::vector<std::uint32_t> stepIndexForNode(n, 0);
     for (std::uint32_t i = 0; i < order.size(); ++i) {
         stepIndexForNode[order[i]] = i;
     }
@@ -214,7 +194,7 @@ void GraphEngine::processBlock(std::span<float* const> outputs, std::uint32_t nu
                                 const daw::core::graph::TransportSnapshot& transport) noexcept {
     const GraphSnapshot& snapshot = publisher_.read();
 
-    stepOutputBuffers_.clear();  // returns every buffer from the previous block to the pool
+    stepOutputBuffers_.clear();
     stepBufferRange_.clear();
 
     if (snapshot.steps.empty() || snapshot.masterStepIndex < 0 || snapshot.steps.size() > kMaxSteps ||
@@ -294,14 +274,6 @@ void GraphEngine::processBlock(std::span<float* const> outputs, std::uint32_t nu
         context.transport = transport;
         step.node->process(context);
 
-        // mixBufferScratch_ (if this step had >1 producer) only needs to
-        // survive until process() has read it above — release it now
-        // rather than leaving it checked out from the pool until the next
-        // multi-producer step happens to clear it. Without this, a graph
-        // with more than one bus would hold the first bus's mix buffers
-        // for the rest of the block, eating into the fixed pool budget for
-        // no reason (a real -- if minor -- finding from the Phase 3 design
-        // review, see ARCHITECTURE.md).
         mixBufferScratch_.clear();
     }
 
@@ -321,4 +293,4 @@ void GraphEngine::processBlock(std::span<float* const> outputs, std::uint32_t nu
     }
 }
 
-}  // namespace daw::application
+}

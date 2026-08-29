@@ -64,7 +64,7 @@ TEST_F(PanNodeTest, FullRightSilencesLeftChannel) {
 
 TEST_F(PanNodeTest, OutOfRangePanIsClamped) {
     PanNode node;
-    node.setParameterRealtime(PanNode::kPanParameter, 50.0f);  // way past +1.0
+    node.setParameterRealtime(PanNode::kPanParameter, 50.0f);
     node.process(context_);
     for (std::uint32_t i = 0; i < kNumFrames; ++i) {
         EXPECT_NEAR(right_[i], 1.0f, 1e-4f);
@@ -72,5 +72,5 @@ TEST_F(PanNodeTest, OutOfRangePanIsClamped) {
     }
 }
 
-}  // namespace
-}  // namespace daw::core::graph::nodes
+}
+}

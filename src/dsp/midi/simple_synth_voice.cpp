@@ -8,7 +8,7 @@ namespace daw::dsp::midi {
 namespace {
 constexpr float kAttackSeconds = 0.005f;
 constexpr float kReleaseSeconds = 0.05f;
-}  // namespace
+}
 
 void SimpleSynthVoice::noteOn(float frequencyHz, float velocityGain) noexcept {
     stage_ = Stage::Attack;
@@ -65,4 +65,4 @@ void SimpleSynthVoice::render(std::span<float> out, double sampleRate) noexcept 
     }
 }
 
-}  // namespace daw::dsp::midi
+}

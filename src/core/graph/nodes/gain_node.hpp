@@ -4,13 +4,6 @@
 
 namespace daw::core::graph::nodes {
 
-// Elementwise amplitude scale, channel count fixed at construction. Used
-// both for a per-chain "Gain" node and, positioned differently in the graph
-// with more than one incoming connection, for a bus trim or the master
-// fader — Bus/Master are not separate classes, see ARCHITECTURE.md
-// decision 3 (Phase 3): summing multiple producers into one input is the
-// graph engine's job, so from this node's point of view a bus and a chain
-// gain are the exact same operation.
 class GainNode final : public IAudioGraphNode {
 public:
     static constexpr NodeParameterId kGainParameter{0};
@@ -27,4 +20,4 @@ private:
     float gain_;
 };
 
-}  // namespace daw::core::graph::nodes
+}

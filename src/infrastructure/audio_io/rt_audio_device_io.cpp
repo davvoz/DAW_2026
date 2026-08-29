@@ -47,20 +47,15 @@ bool RtAudioDeviceIO::open(const StreamConfig& config, IAudioCallback& callback)
     outputParameters.firstChannel = 0;
 
     RtAudio::StreamOptions options;
-    // RTAUDIO_SCHEDULE_REALTIME asks the OS for realtime callback-thread
-    // scheduling. Without it the callback runs at normal priority and is
-    // liable to be preempted under system load, silently invalidating the
-    // "no glitches" real-time-safety work done everywhere else (lock-free
-    // queues, no allocation, ...) — a normal-priority thread that never
-    // blocks can still miss its deadline if the OS simply doesn't run it.
+
     options.flags = RTAUDIO_NONINTERLEAVED | RTAUDIO_SCHEDULE_REALTIME;
     options.streamName = "DAW_2026";
 
     unsigned int bufferFrames = config.bufferSizeFrames;
     const RtAudioErrorType result = device_->openStream(
-        &outputParameters, /*inputParameters=*/nullptr, RTAUDIO_FLOAT32,
+        &outputParameters, nullptr, RTAUDIO_FLOAT32,
         static_cast<unsigned int>(config.sampleRate), &bufferFrames, &RtAudioDeviceIO::rtCallback,
-        /*userData=*/this, &options);
+        this, &options);
 
     if (result != RTAUDIO_NO_ERROR) {
         lastError_ = device_->getErrorText();
@@ -86,12 +81,7 @@ void RtAudioDeviceIO::close() {
     if (!open_) {
         return;
     }
-    // stopStream()/closeStream() join RtAudio's internal callback thread
-    // before returning, which is what makes it safe to mutate callback_ and
-    // numOutputChannels_ afterwards without synchronization: no callback can
-    // be in flight once this call returns. That join is the only memory
-    // barrier between this thread and the audio thread for those fields —
-    // do not reorder these two calls after the mutations below.
+
     device_->stopStream();
     device_->closeStream();
     callback_ = nullptr;
@@ -102,8 +92,8 @@ bool RtAudioDeviceIO::isOpen() const noexcept { return open_; }
 
 std::string RtAudioDeviceIO::lastErrorMessage() const { return lastError_; }
 
-int RtAudioDeviceIO::rtCallback(void* outputBuffer, void* /*inputBuffer*/, unsigned int numFrames,
-                                 double /*streamTime*/, unsigned int /*status*/, void* userData) {
+int RtAudioDeviceIO::rtCallback(void* outputBuffer, void* , unsigned int numFrames,
+                                 double , unsigned int , void* userData) {
     auto* self = static_cast<RtAudioDeviceIO*>(userData);
     self->handleAudioBlock(static_cast<float*>(outputBuffer), numFrames);
     return 0;
@@ -122,4 +112,4 @@ void RtAudioDeviceIO::handleAudioBlock(float* outputBuffer, unsigned int numFram
     callback_->onAudioBlock(std::span<float* const>(outputChannelPointers_.data(), numOutputChannels_), numFrames);
 }
 
-}  // namespace daw::infrastructure::audio_io
+}

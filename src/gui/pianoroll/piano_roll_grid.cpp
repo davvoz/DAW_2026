@@ -11,7 +11,7 @@ namespace daw::gui::pianoroll {
 namespace {
 constexpr std::array<const char*, 12> kNoteNames = {"C",  "C#", "D",  "D#", "E",  "F",
                                                        "F#", "G",  "G#", "A",  "A#", "B"};
-}  // namespace
+}
 
 float beatToX(double beat, float canvasX, float canvasWidth, const PianoRollGridSettings& settings) noexcept {
     if (settings.visibleBeats <= 0.0) {
@@ -31,7 +31,7 @@ namespace {
 int numVisiblePitches(const PianoRollGridSettings& settings) noexcept {
     return static_cast<int>(settings.highestPitch) - static_cast<int>(settings.lowestPitch) + 1;
 }
-}  // namespace
+}
 
 float pitchToY(std::uint8_t pitch, float canvasY, float canvasHeight, const PianoRollGridSettings& settings) noexcept {
     const int numRows = numVisiblePitches(settings);
@@ -64,4 +64,4 @@ std::string midiNoteName(std::uint8_t pitch) {
     return std::string(name) + std::to_string(octave);
 }
 
-}  // namespace daw::gui::pianoroll
+}

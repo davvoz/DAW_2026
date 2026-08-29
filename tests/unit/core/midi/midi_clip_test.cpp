@@ -37,5 +37,5 @@ TEST(MidiClipTest, CcValueAtBeatIgnoresEventsOnADifferentControllerOrChannel) {
     EXPECT_FALSE(ccValueAtBeat(events, 7, 0, 10.0).has_value());
 }
 
-}  // namespace
-}  // namespace daw::core::midi
+}
+}

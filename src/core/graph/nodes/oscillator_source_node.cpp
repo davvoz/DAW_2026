@@ -9,7 +9,7 @@ namespace daw::core::graph::nodes {
 namespace {
 constexpr float kMinFrequencyHz = 20.0f;
 constexpr float kMaxFrequencyHz = 20000.0f;
-}  // namespace
+}
 
 OscillatorSourceNode::OscillatorSourceNode(float initialFrequencyHz)
     : frequencyHz_(std::clamp(initialFrequencyHz, kMinFrequencyHz, kMaxFrequencyHz)) {}
@@ -32,4 +32,4 @@ void OscillatorSourceNode::setParameterRealtime(NodeParameterId id, float value)
     }
 }
 
-}  // namespace daw::core::graph::nodes
+}

@@ -46,20 +46,16 @@ namespace {
 
 constexpr float kHeaderWidth = 180.0f;
 constexpr float kRulerHeight = 24.0f;
-constexpr float kLoopStripHeight = 14.0f;  // the loop-region editing bar drawn above the ruler
+constexpr float kLoopStripHeight = 14.0f;
 constexpr float kTrackLaneHeight = 64.0f;
 constexpr float kClipMargin = 3.0f;
 constexpr double kDefaultToneFrequencyHz = 440.0;
 constexpr float kDefaultToneDurationSeconds = 2.0f;
 constexpr double kMinTimelineSeconds = 30.0;
-constexpr double kDefaultMidiClipBeats = 4.0;  // one 4/4 bar, for a freshly added empty clip
+constexpr double kDefaultMidiClipBeats = 4.0;
 constexpr float kDragClickThresholdPixels = 2.0f;
-constexpr float kEdgeHandleWidthPixels = 6.0f;  // width of the left/right trim grab strips on a clip
+constexpr float kEdgeHandleWidthPixels = 6.0f;
 
-// WarpMode labels for the clip editor's mode combo, in enum declaration
-// order (core/warping/warp_mode.hpp) — index into this array with the
-// combo's own selected index, not the enum value itself, since WarpMode has
-// no guaranteed underlying values to index by directly.
 constexpr std::array<const char*, 5> kWarpModeLabels{"Beats", "Tones", "Texture", "Complex", "Complex Pro"};
 
 int warpModeToComboIndex(WarpMode mode) {
@@ -92,9 +88,9 @@ WarpMode comboIndexToWarpMode(int index) {
             return WarpMode::Complex;
     }
 }
-constexpr double kMinClipSeconds = 0.05;        // trim clamp floor, audio clips
-constexpr double kMinClipBeats = 0.0625;        // trim clamp floor, MIDI clips (a 64th note)
-constexpr double kMinLoopLengthSeconds = 0.1;   // resize clamp floor, loop region
+constexpr double kMinClipSeconds = 0.05;
+constexpr double kMinClipBeats = 0.0625;
+constexpr double kMinLoopLengthSeconds = 0.1;
 
 double clipDurationSeconds(const AudioClip& clip) {
     if (!clip.source || clip.source->sampleRate <= 0.0) {
@@ -119,11 +115,6 @@ double midiClipDurationBeats(const MidiClip& clip) {
     return maxEnd > 0.0 ? maxEnd : kDefaultMidiClipBeats;
 }
 
-// Draws a minified min/max waveform (channel 0 only, same downsampling as
-// the full-size editor's own canvas — see gui/waveform_editor/waveform_view.cpp)
-// directly inside a clip's rectangle on the timeline, honoring trim
-// (sourceOffsetSeconds/sourceLengthSeconds) so what's drawn matches what
-// actually plays, not the whole source file regardless of trim.
 void drawMiniWaveform(ImDrawList* drawList, const AudioClip& clip, ImVec2 clipMin, ImVec2 clipMax) {
     if (!clip.source || clip.source->channels.empty() || clip.source->sampleRate <= 0.0) {
         return;
@@ -178,13 +169,13 @@ ArrangementClip makeToneClip(double startPositionSeconds) {
     ArrangementClip result;
     result.clip.source =
         daw::gui::common::makeSineToneBuffer(static_cast<float>(kDefaultToneFrequencyHz), kDefaultToneDurationSeconds,
-                                              /*sampleRate=*/44100.0);
+                                              44100.0);
     result.clip.startPositionSeconds = startPositionSeconds;
     result.label = "Tono " + std::to_string(static_cast<int>(kDefaultToneFrequencyHz)) + "Hz";
     return result;
 }
 
-}  // namespace
+}
 
 ArrangementView::ArrangementView() = default;
 
@@ -211,7 +202,7 @@ void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, Playbac
         ArrangementTrack track;
         track.name = "Audio " + std::to_string(tracks.size() + 1);
         track.kind = TrackKind::Audio;
-        tracks.push_back(std::move(track));  // starts dirty (ArrangementTrack's own default) - wired on the next sync
+        tracks.push_back(std::move(track));
     }
     ImGui::SameLine();
     if (ImGui::Button("+ Traccia MIDI")) {
@@ -243,25 +234,10 @@ void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, Playbac
     ImGui::SliderFloat("Zoom", &pixelsPerSecond_, 10.0f, 400.0f, "%.0f px/s");
     ImGui::SameLine();
 
-    // The project's single shared tempo (replaces the old per-clip-tab BPM
-    // field — see this increment's own notes): every audio clip's warp
-    // mapping and every MIDI clip's beat placement read from this same
-    // TempoMap, not an isolated local guess.
     float bpm = static_cast<float>(tempoMap.point(0).bpm);
     ImGui::SetNextItemWidth(100.0f);
     if (ImGui::SliderFloat("BPM", &bpm, 40.0f, 220.0f)) {
-        // MIDI clips are placed in beats (startPositionBeats), so they
-        // already track the grid automatically as tempoMap changes. Audio
-        // clips are placed in absolute seconds (see AudioClip's own
-        // comment on startPositionSeconds) — with nothing done here they'd
-        // stay put in time while the bar/beat grid moves under them.
-        // Reproject every audio clip's position (and the loop region, same
-        // seconds-based placement) from its beat position under the *old*
-        // tempo to seconds under the *new* one, so everything stays on the
-        // same beat of the grid when the tempo changes — this is purely
-        // about *where* a clip sits on the timeline; its internal playback
-        // speed is untouched (still governed by warpEnabled, see
-        // AudioClip's own comment).
+
         const double loopStartBeats = tempoMap.secondsToBeat(loopStartSeconds_);
         const double loopEndBeats = tempoMap.secondsToBeat(loopEndSeconds_);
         std::vector<std::vector<double>> clipBeats(tracks.size());
@@ -276,29 +252,18 @@ void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, Playbac
 
         loopStartSeconds_ = tempoMap.beatToSeconds(loopStartBeats);
         loopEndSeconds_ = tempoMap.beatToSeconds(loopEndBeats);
-        // Loop region is transport state, pushed to the engine directly
-        // (no rebuild involved, see PlaybackEngine::setLoopRegion's own
-        // doc comment) — without this call the engine keeps looping at the
-        // *old* seconds values even though the view's own loop strip
-        // already redrew at the new, grid-correct ones, until the next
-        // unrelated drag on the loop strip happens to call this too.
+
         engine.setLoopRegion(loopStartSeconds_, loopEndSeconds_);
         for (std::size_t t = 0; t < tracks.size(); ++t) {
             for (std::size_t i = 0; i < tracks[t].clips.size(); ++i) {
                 tracks[t].clips[i].clip.startPositionSeconds = tempoMap.beatToSeconds(clipBeats[t][i]);
             }
-            // Every audio clip's position just moved (see above) and warped
-            // clips also re-render against the new tempo (see
-            // dsp::clip::prepareClipBuffer) — every track needs a resync,
-            // not just ones with a clip whose value literally changed here.
+
             tracks[t].dirty = true;
         }
     }
     ImGui::SameLine();
 
-    // The project's time signature — drives the ruler's bar/beat grid
-    // below (see drawTimeline()). Purely a display/editing concern of this
-    // view today, see timeSignatureMap_'s own comment.
     int numerator = static_cast<int>(timeSignatureMap_.point(0).numerator);
     int denominator = static_cast<int>(timeSignatureMap_.point(0).denominator);
     bool signatureChanged = false;
@@ -335,7 +300,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
     ImGui::BeginChild("arrangement_body", ImVec2(0, std::min(bodyHeight + 16.0f, 380.0f)), true);
 
     ImGui::BeginChild("arrangement_headers", ImVec2(kHeaderWidth, bodyHeight), false);
-    ImGui::Dummy(ImVec2(0, kRulerHeight + kLoopStripHeight));  // aligns headers with the ruler row on the right
+    ImGui::Dummy(ImVec2(0, kRulerHeight + kLoopStripHeight));
 
     std::optional<std::size_t> trackToRemove;
     for (std::size_t t = 0; t < tracks.size(); ++t) {
@@ -348,11 +313,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         ImGui::SetNextItemWidth(kHeaderWidth - 16.0f);
         if (ImGui::InputText("##name", nameBuffer, sizeof(nameBuffer))) {
             track.name = nameBuffer;
-            // Not marked dirty: Mixer has no renameChannel() (its own
-            // channel name is set once, at addTrack() time), so a resync
-            // here would churn every clip node in the track for no audible
-            // effect — the Mixer view's channel label is a known, accepted
-            // stale-until-next-full-load gap, not something this pass fixes.
+
         }
         ImGui::TextDisabled("%s", track.kind == TrackKind::Audio ? "Audio" : "MIDI");
         ImGui::SameLine();
@@ -397,7 +358,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         ImGui::EndChild();
         ImGui::PopID();
     }
-    ImGui::EndChild();  // arrangement_headers
+    ImGui::EndChild();
 
     ImGui::SameLine();
 
@@ -421,14 +382,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const float rulerTopY = originScreen.y + kLoopStripHeight;
 
-    // Snaps to the nearest grid line, where the grid resolution is the
-    // denominator-note of whichever time signature governs the position
-    // being snapped (4/4 -> quarter note, 6/8 -> eighth note, etc.) rather
-    // than a fixed quarter note, so the grid actually follows the bar/beat
-    // signature the ruler is drawn against (see the bar/beat grid loop
-    // below). When snapToGridEnabled_ is on; a no-op otherwise. Used by
-    // every interactive placement below: clip move/trim, loop region
-    // create/move/resize, double-click clip creation.
     const auto gridResolutionBeatsAt = [&](double beats) {
         return 4.0 / static_cast<double>(timeSignatureMap_.signatureAtBeat(beats).denominator);
     };
@@ -443,12 +396,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         return snapToGridEnabled_ ? WarpMarkerTrack::snapToGrid(beats, gridResolutionBeatsAt(beats)) : beats;
     };
 
-    // --- Loop strip: click-drag to define/move/resize the loop region,
-    // right-click to clear it. Mirrors the clip trim/move interactions
-    // below (edge handles vs. body vs. empty-space), just for the one loop
-    // region instead of a clip list. Applied live to the engine (see
-    // PlaybackEngine::setLoopRegion) — no rebuild needed, this is transport
-    // state, not arrangement content.
     {
         const bool loopRegionValid = loopEndSeconds_ > loopStartSeconds_;
         ImGui::SetCursorScreenPos(originScreen);
@@ -523,7 +470,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         }
     }
 
-    // --- Ruler: click/drag to seek ---
     ImGui::SetCursorScreenPos(ImVec2(originScreen.x, rulerTopY));
     ImGui::InvisibleButton("ruler", ImVec2(contentWidth, kRulerHeight));
     if (ImGui::IsItemActive() && engine.isLoaded()) {
@@ -533,15 +479,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
     drawList->AddRectFilled(ImVec2(originScreen.x, rulerTopY), ImVec2(originScreen.x + contentWidth, rulerTopY + kRulerHeight),
                              IM_COL32(50, 50, 55, 255));
 
-    // Bar/beat grid, not raw seconds (the user's own request — a musician
-    // reads a timeline in bars, not stopwatch time): each bar gets a tall
-    // tick and a 1-based number label (MusicalPosition's own display
-    // convention); when zoomed in enough that individual beats are
-    // actually distinguishable on screen, each beat inside the bar also
-    // gets a thin unlabeled tick. Both `tempoMap` (beat<->seconds) and
-    // `timeSignatureMap_` (beat<->bar/beat) drive this, so a tempo or
-    // signature change immediately reshapes the grid.
-    constexpr std::int64_t kMaxRulerBars = 4000;  // safety cap against a pathological zoom/tempo, not a real limit
+    constexpr std::int64_t kMaxRulerBars = 4000;
     for (std::int64_t bar = 0; bar < kMaxRulerBars; ++bar) {
         const double barStartBeat = timeSignatureMap_.musicalPositionToBeat({bar, 0, 0});
         const double barStartSeconds = tempoMap.beatToSeconds(barStartBeat);
@@ -570,7 +508,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         }
     }
 
-    // --- Track lanes ---
     std::optional<std::pair<std::size_t, std::size_t>> audioClipToRemove;
     std::optional<std::pair<std::size_t, std::size_t>> midiClipToRemove;
     for (std::size_t t = 0; t < tracks.size(); ++t) {
@@ -578,14 +515,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         const ImVec2 laneOrigin(originScreen.x, rulerTopY + kRulerHeight + static_cast<float>(t) * kTrackLaneHeight);
         ImGui::SetCursorScreenPos(laneOrigin);
         ImGui::PushID(static_cast<int>(1000 + t));
-        // Without this, the lane background — submitted first and covering
-        // the whole row — permanently claims ImGui's hover for the frame at
-        // any pixel inside it (ItemHoverable's "first hoverable widget at
-        // this position wins" rule), so every clip's own InvisibleButton
-        // drawn on top of it would never register as hovered/clicked at
-        // all: clicking a clip was silently clicking the lane underneath
-        // it instead. SetNextItemAllowOverlap() lets a later-submitted
-        // overlapping widget (each clip below) still win hover normally.
+
         ImGui::SetNextItemAllowOverlap();
         ImGui::InvisibleButton("lane", ImVec2(contentWidth, kTrackLaneHeight));
         const bool laneDoubleClicked = ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
@@ -633,11 +563,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                 ImGui::PushID(static_cast<int>(c));
 
                 const auto beginDrag = [&](DragState::Mode mode) {
-                    // Select immediately on mouse-down, not only on a
-                    // release-without-drag: this is what actually opens the
-                    // inline editor below, and waiting for a "was this a
-                    // click or a drag" judgement at release time made
-                    // selecting feel unreliable.
+
                     DragState state;
                     state.trackIndex = t;
                     state.clipIndex = c;
@@ -662,7 +588,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     }
                 };
 
-                // --- Left edge: trim start (non-destructive) ---
                 ImGui::SetCursorScreenPos(clipMin);
                 ImGui::InvisibleButton("trim_start", ImVec2(edgeWidth, clipMax.y - clipMin.y));
                 if (ImGui::IsItemHovered()) {
@@ -672,12 +597,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     beginDrag(DragState::Mode::TrimStart);
                 }
                 if (isDraggingThisClipAs(DragState::Mode::TrimStart) && ImGui::IsItemActive()) {
-                    // Shifting sourceOffsetSeconds and startPositionSeconds
-                    // by the same delta keeps the clip's *end* fixed on the
-                    // timeline while its start trims — offset + length is
-                    // an invariant under this delta (see the clamps below),
-                    // so no separate clamp is needed to keep the end inside
-                    // the source's own bounds.
+
                     double deltaSeconds = static_cast<double>(ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x) /
                                            pixelsPerSecond_;
                     deltaSeconds = snapSeconds(drag_->startPositionAtDragBeginSeconds + deltaSeconds) -
@@ -694,7 +614,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     audioClipToRemove = {t, c};
                 }
 
-                // --- Body: move (existing behavior) ---
                 const float bodyWidth = std::max(0.0f, clipMax.x - clipMin.x - 2.0f * edgeWidth);
                 ImGui::SetCursorScreenPos(ImVec2(clipMin.x + edgeWidth, clipMin.y));
                 ImGui::InvisibleButton("body", ImVec2(bodyWidth, clipMax.y - clipMin.y));
@@ -712,7 +631,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     audioClipToRemove = {t, c};
                 }
 
-                // --- Right edge: trim end ---
                 ImGui::SetCursorScreenPos(ImVec2(clipMax.x - edgeWidth, clipMin.y));
                 ImGui::InvisibleButton("trim_end", ImVec2(edgeWidth, clipMax.y - clipMin.y));
                 if (ImGui::IsItemHovered()) {
@@ -760,21 +678,13 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                 const float clipWidth = static_cast<float>(std::max(4.0, (endSeconds - startSeconds) * pixelsPerSecond_));
                 const ImVec2 clipMin(clipX, laneOrigin.y + kClipMargin);
                 const ImVec2 clipMax(clipX + clipWidth, laneOrigin.y + kTrackLaneHeight - kClipMargin);
-                // Only a right-edge (end/length) trim handle — no left-edge
-                // handle: unlike an audio clip, a MIDI clip has no separate
-                // "source" to non-destructively reveal/hide from the start
-                // (note.startBeat is already clip-local), so a start-trim
-                // would just be a second, differently-labeled way to do
-                // exactly what dragging the body already does — not a real
-                // extra capability, and confusing to offer as if it were
-                // one (see ARCHITECTURE.md, this increment's own entry).
+
                 const float edgeWidth = std::min(kEdgeHandleWidthPixels, (clipMax.x - clipMin.x) / 3.0f);
 
                 ImGui::PushID(static_cast<int>(c));
 
                 const auto beginDrag = [&](DragState::Mode mode) {
-                    // See the audio-clip loop above for why selection
-                    // happens on mouse-down, not on a release-without-drag.
+
                     DragState state;
                     state.trackIndex = t;
                     state.clipIndex = c;
@@ -798,7 +708,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     }
                 };
 
-                // --- Body: move ---
                 const float bodyWidth = std::max(0.0f, clipMax.x - clipMin.x - edgeWidth);
                 ImGui::SetCursorScreenPos(clipMin);
                 ImGui::InvisibleButton("body", ImVec2(bodyWidth, clipMax.y - clipMin.y));
@@ -816,7 +725,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     midiClipToRemove = {t, c};
                 }
 
-                // --- Right edge: trim end ---
                 ImGui::SetCursorScreenPos(ImVec2(clipMax.x - edgeWidth, clipMin.y));
                 ImGui::InvisibleButton("trim_end", ImVec2(edgeWidth, clipMax.y - clipMin.y));
                 if (ImGui::IsItemHovered()) {
@@ -828,9 +736,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                 if (isDraggingThisClipAs(DragState::Mode::TrimEnd) && ImGui::IsItemActive()) {
                     const double deltaSeconds =
                         static_cast<double>(ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x) / pixelsPerSecond_;
-                    // Converted through tempoMap both ways (not a fixed
-                    // px-per-beat) so this stays correct under a tempo ramp,
-                    // same reasoning as the ruler's own bar grid.
+
                     const double endSecondsAtDragBegin =
                         tempoMap.beatToSeconds(clip.startPositionBeats + drag_->lengthAtDragBeginBeats);
                     const double newEndSeconds = endSecondsAtDragBegin + deltaSeconds;
@@ -859,11 +765,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         ImGui::PopID();
     }
 
-    // Full-height overlay across the ruler+lanes for the active loop
-    // region, drawn after the lanes (whose own backgrounds are opaque) so
-    // it stays visible instead of being painted over. Only shown while
-    // looping is actually enabled — the loop strip above already shows the
-    // region itself regardless of enabled state.
     if (loopEnabled_ && loopEndSeconds_ > loopStartSeconds_) {
         const float regionX0 = originScreen.x + static_cast<float>(loopStartSeconds_) * pixelsPerSecond_;
         const float regionX1 = originScreen.x + static_cast<float>(loopEndSeconds_) * pixelsPerSecond_;
@@ -871,13 +772,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                                  IM_COL32(255, 210, 80, 25));
     }
 
-    // --- Copy/paste (Ctrl+C / Ctrl+V) ---
-    // Guarded on WantTextInput rather than WantCaptureKeyboard: the latter
-    // is also true just from a widget merely being interactable, which
-    // would block this everywhere; WantTextInput is only true while an
-    // actual text field (e.g. the track-name InputText above) has focus and
-    // is handling its own Ctrl+C/Ctrl+V, so this still fires from anywhere
-    // else in the view.
     if (!ImGui::GetIO().WantTextInput) {
         const bool ctrl = ImGui::GetIO().KeyCtrl;
         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_C, false) && selection_.has_value() &&
@@ -903,7 +797,6 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         }
     }
 
-    // --- Playhead ---
     if (engine.isLoaded()) {
         const double playheadSeconds = static_cast<double>(engine.playheadFrames()) / engine.sampleRate();
         const float playheadX = originScreen.x + static_cast<float>(playheadSeconds) * pixelsPerSecond_;
@@ -912,18 +805,10 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
     }
 
     ImGui::SetCursorScreenPos(ImVec2(originScreen.x, originScreen.y + bodyHeight));
-    ImGui::EndChild();  // arrangement_timeline
+    ImGui::EndChild();
 
-    ImGui::EndChild();  // arrangement_body
+    ImGui::EndChild();
 
-    // Removal disconnects from the running engine and commits immediately,
-    // right here — unlike every other edit in this view, it does not go
-    // through syncDirtyTracks()'s throttle (see that method's own comment):
-    // the clip/track object (and the wiredNode/wiredChannel identifying
-    // what to disconnect) is about to be erased, so there is no "next sync
-    // pass" that could still reach it, and waiting out the throttle would
-    // mean a deleted clip stays audible for up to kSyncThrottleSeconds
-    // after the user asked to remove it.
     if (audioClipToRemove.has_value()) {
         ArrangementTrack& track = tracks[audioClipToRemove->first];
         ArrangementClip& removedClip = track.clips[audioClipToRemove->second];
@@ -988,10 +873,7 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
     ImGui::SameLine();
 
     if (isMidi) {
-        // Conservative: unlike the audio-clip branch below, none of
-        // PianoRollView/NoteInspectorView report whether they actually
-        // changed anything this frame, so every open frame is assumed
-        // dirty here rather than trying to detect real edits.
+
         track.dirty = true;
         MidiClip& clip = track.midiClips[selection_->clipIndex].clip;
         if (selectionChanged) {
@@ -1046,17 +928,6 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
 
         ImGui::BeginChild("clip_detail_panel", ImVec2(0, 250.0f));
 
-        // Precise, not conservative: unlike the MIDI branch above, every
-        // control here reports whether it actually changed something this
-        // frame (ImGui widgets already return that), so `track.dirty` is
-        // only set on a real edit. This matters a lot more here than it
-        // used to: with warpEnabled on, syncDirtyTracks()'s ~150ms throttle
-        // calls prepareClipBuffer() synchronously on the GUI thread, and
-        // that path now runs the full time-stretch engine instead of a
-        // zero-copy identity — marking dirty on every frame the panel is
-        // merely *open* (the old policy) meant a real warped clip re-ran
-        // that expensive render every ~150ms forever while the editor
-        // stayed open, which is indistinguishable from a hang.
         bool audioClipChanged = false;
 
         if (ImGui::Button("Load WAV...")) {
@@ -1076,12 +947,6 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
         ImGui::SameLine();
         audioClipChanged |= ImGui::Checkbox("Loop", &clip.loopEnabled);
 
-        // Transpose and warp mode are both parameters of the same
-        // time-stretch engine that renders warpMarkers (see
-        // dsp/clip/clip_renderer.cpp's renderWarped()); disabled while
-        // warpEnabled is false, matching Ableton's own Clip View, where
-        // these controls live inside the Warp panel and have no effect on
-        // an unwarped clip.
         ImGui::BeginDisabled(!clip.warpEnabled);
         int warpModeIndex = warpModeToComboIndex(clip.warpMarkers.stretchMode);
         if (ImGui::Combo("Warp mode", &warpModeIndex, kWarpModeLabels.data(),
@@ -1141,18 +1006,7 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
         audioClipChanged |= markersChanged;
 
         if (markersChanged) {
-            // Commit the editable list back into the real WarpMarkerTrack in
-            // one step via setMarkers(), which sorts once rather than
-            // re-sorting between individual per-index
-            // moveMarker()/insertMarker() calls — the latter corrupted
-            // marker data as soon as a drag crossed two markers' order
-            // (moveMarker()'s own re-sort shifted what a subsequent index
-            // referred to). See WarpMarkerTrack::setMarkers()'s own doc
-            // comment. Only recommitted when drawEditable() actually
-            // changed something — same "precise, not every frame" reasoning
-            // as audioClipChanged above; committing unconditionally cost
-            // nothing on its own, but doing it right next to the dirty flag
-            // it feeds keeps both under one condition instead of two.
+
             std::vector<WarpMarker> committedMarkers;
             committedMarkers.reserve(selectedClipWarpMarkers_.size());
             for (const auto& marker : selectedClipWarpMarkers_) {
@@ -1168,7 +1022,7 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
         }
     }
 
-    ImGui::EndChild();  // clip_editor
+    ImGui::EndChild();
 
     if (closeRequested) {
         selection_.reset();
@@ -1179,17 +1033,10 @@ void ArrangementView::ensureEngineLoaded(PlaybackEngine& engine, const TempoMap&
     if (engine.isLoaded()) {
         return;
     }
-    // Deliberately empty: real tracks/clips always arrive afterward through
-    // syncDirtyTracks()'s incremental calls (every ArrangementTrack starts
-    // dirty, so the very next sync pass wires in whatever already exists in
-    // `tracks` at startup) — see this class's own doc comment for why
-    // there is only ever this one wiring path.
+
     const Project empty{.name = "Arrangement", .tracks = {}};
     if (engine.loadProject(empty, tempoMap, timeSignatureMap_)) {
-        // A freshly opened AudioEngine always starts with loop state
-        // disabled/empty (see PlaybackEngine::loadProject()'s own doc
-        // comment) — reapply this view's own state so it isn't silently
-        // dropped the one time this actually runs.
+
         engine.setLoopRegion(loopStartSeconds_, loopEndSeconds_);
         engine.setLoopEnabled(loopEnabled_);
     } else {
@@ -1210,10 +1057,7 @@ void ArrangementView::syncDirtyTracks(std::vector<ArrangementTrack>& tracks, Pla
         if (!track.wiredChannel.has_value()) {
             track.wiredChannel = engine.addTrack(track.kind, track.numChannels, track.name);
         }
-        // Unconditionally retires and re-adds every clip in this track —
-        // see ArrangementTrack::dirty's own comment for why this (rather
-        // than a precise per-clip diff) is the correct-by-construction
-        // choice here.
+
         if (track.kind == TrackKind::Audio) {
             for (ArrangementClip& clip : track.clips) {
                 if (clip.wiredNode.has_value()) {
@@ -1248,9 +1092,7 @@ void ArrangementView::pasteClipboard(std::vector<ArrangementTrack>& tracks, cons
     if (!clipboard_.has_value() || tracks.empty()) {
         return;
     }
-    // Falls back to track 0 if the source track was since removed — pasting
-    // nowhere would silently drop the clipboard's content, which is worse
-    // than landing somewhere the user can immediately see and move.
+
     const std::size_t targetTrackIndex = clipboard_->sourceTrackIndex < tracks.size() ? clipboard_->sourceTrackIndex : 0;
     ArrangementTrack& targetTrack = tracks[targetTrackIndex];
     if ((targetTrack.kind == TrackKind::Midi) != clipboard_->isMidi) {
@@ -1263,7 +1105,7 @@ void ArrangementView::pasteClipboard(std::vector<ArrangementTrack>& tracks, cons
 
     if (clipboard_->isMidi) {
         ArrangementMidiClip pasted = clipboard_->midiClip;
-        pasted.wiredNode.reset();  // a pasted clip is a new node, not the copied one's
+        pasted.wiredNode.reset();
         pasted.clip.startPositionBeats = tempoMap.secondsToBeat(playheadSeconds);
         targetTrack.midiClips.push_back(std::move(pasted));
         selection_ = Selection{targetTrackIndex, targetTrack.midiClips.size() - 1};
@@ -1278,4 +1120,4 @@ void ArrangementView::pasteClipboard(std::vector<ArrangementTrack>& tracks, cons
     statusMessage_ = "Clip incollata.";
 }
 
-}  // namespace daw::gui::arrangement
+}

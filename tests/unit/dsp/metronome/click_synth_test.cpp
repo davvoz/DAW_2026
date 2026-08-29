@@ -14,11 +14,6 @@ namespace {
 
 constexpr double kSampleRate = 48000.0;
 
-// Dominant frequency (Hz) of a Hann-windowed, zero-padded FFT of `signal`.
-// Windows over the whole (short, transient) signal rather than a middle
-// segment — unlike a sustained tone, a click's energy is concentrated at
-// the start, so a middle-segment window (as used for the Fase 5 time
-// -stretch tests) would land on near-silence.
 double dominantFrequency(std::span<const float> signal, double sampleRate) {
     const std::size_t windowSize = daw::dsp::spectral::nextPowerOfTwo(signal.size());
     std::vector<std::complex<float>> buffer(windowSize, std::complex<float>(0.0f, 0.0f));
@@ -58,7 +53,7 @@ TEST(ClickSynthTest, DecaysToNearSilenceByEndOfBuffer) {
     std::vector<float> click(2000, -99.0f);
     synthesizeClick(click, kSampleRate, true);
 
-    EXPECT_NEAR(click.front(), 0.0f, 1e-6f);  // sin(0) == 0, envelope starts at 1.0
+    EXPECT_NEAR(click.front(), 0.0f, 1e-6f);
     for (std::size_t i = click.size() - 100; i < click.size(); ++i) {
         EXPECT_LT(std::abs(click[i]), 0.01f);
     }
@@ -66,15 +61,15 @@ TEST(ClickSynthTest, DecaysToNearSilenceByEndOfBuffer) {
 
 TEST(ClickSynthTest, EmptyOutputOrInvalidSampleRateDoesNotCrash) {
     std::vector<float> empty;
-    synthesizeClick(empty, kSampleRate, true);  // must not crash
+    synthesizeClick(empty, kSampleRate, true);
     EXPECT_TRUE(empty.empty());
 
     std::vector<float> click(16, -99.0f);
     synthesizeClick(click, 0.0, true);
     for (float sample : click) {
-        EXPECT_FLOAT_EQ(sample, -99.0f);  // untouched: invalid sample rate is a no-op
+        EXPECT_FLOAT_EQ(sample, -99.0f);
     }
 }
 
-}  // namespace
-}  // namespace daw::dsp::metronome
+}
+}

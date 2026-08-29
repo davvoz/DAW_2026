@@ -65,9 +65,7 @@ TEST_F(AudioEngineTest, PlayCommandTakesEffectWithinTheSameBlock) {
 TEST_F(AudioEngineTest, UnconnectedExtraChannelStaysSilentEvenWhilePlaying) {
     ASSERT_TRUE(engine_.postCommand(PlayCommand{}));
     process();
-    // The graph's master (gainId_) is mono; the engine must not leave the
-    // second device channel with garbage just because the graph didn't
-    // produce anything for it.
+
     EXPECT_TRUE(std::all_of(channelB_.begin(), channelB_.end(), [](float v) { return v == 0.0f; }));
 }
 
@@ -82,13 +80,7 @@ TEST_F(AudioEngineTest, StopCommandSilencesOutputAgain) {
 }
 
 TEST_F(AudioEngineTest, PlayheadAdvancesWhilePlayingAndStopResetsItToZero) {
-    // playheadFrames is derived from a real core::transport::Transport
-    // (post-Fase 14, "motore unico" — see ARCHITECTURE.md): StopCommand now
-    // drives Transport::stop(), whose own already-approved contract (Fase
-    // 8, decisione 15) is to reset the playhead to 0 — the ordinary DAW
-    // convention (Ableton/Reaper: Stop returns to the start; only Pause
-    // freezes in place) — not merely to freeze it, which was an artifact of
-    // AudioEngine's pre-Transport walking-skeleton playhead counter.
+
     ASSERT_TRUE(engine_.postCommand(PlayCommand{}));
     process();
     const auto stateAfterFirstBlock = engine_.latestState();
@@ -100,13 +92,13 @@ TEST_F(AudioEngineTest, PlayheadAdvancesWhilePlayingAndStopResetsItToZero) {
     process();
     const auto stateAfterStop = engine_.latestState();
     ASSERT_TRUE(stateAfterStop.has_value());
-    EXPECT_EQ(stateAfterStop->playheadFrames, 0u);  // Transport::stop() resets position, not merely freezes it
+    EXPECT_EQ(stateAfterStop->playheadFrames, 0u);
     EXPECT_FALSE(stateAfterStop->isPlaying);
 }
 
 TEST_F(AudioEngineTest, SeekCommandJumpsThePlayheadEvenWhileStopped) {
     ASSERT_TRUE(engine_.postCommand(SeekCommand{1.5}));
-    process();  // still stopped: seek must not start playback on its own
+    process();
 
     const auto state = engine_.latestState();
     ASSERT_TRUE(state.has_value());
@@ -142,20 +134,11 @@ TEST_F(AudioEngineTest, SetNodeParameterCommandTargetingAWrongNodeIdDoesNotAffec
 
     const auto state = engine_.latestState();
     ASSERT_TRUE(state.has_value());
-    EXPECT_NEAR(state->peakLevel, 0.2f, 0.05f);  // original gain, unaffected
+    EXPECT_NEAR(state->peakLevel, 0.2f, 0.05f);
 }
 
-// Loop commands (SetLoopEnabledCommand/SetLoopRegionCommand) drive
-// core::transport::Transport's own loop wrapping, already fully implemented
-// since Fase 8 (Transport::advance()) but never previously reachable from
-// outside a test — nothing posted these through AudioEngine's command
-// queue until the Arrangement view's loop-strip UI needed to. Block
-// size/sample rate chosen so a two-block advance overshoots a short loop
-// region by an exact, easily-asserted amount.
 TEST_F(AudioEngineTest, LoopRegionWrapsThePlayheadOnceEnabled) {
-    // kNumFrames/kSampleRate == 256/48000 ~= 5.333ms/block; a loop region
-    // shorter than one block's worth of travel guarantees the second
-    // process() call below crosses the loop end and wraps.
+
     ASSERT_TRUE(engine_.postCommand(SetLoopRegionCommand{0.0, 0.001}));
     ASSERT_TRUE(engine_.postCommand(SetLoopEnabledCommand{true}));
     ASSERT_TRUE(engine_.postCommand(PlayCommand{}));
@@ -164,10 +147,7 @@ TEST_F(AudioEngineTest, LoopRegionWrapsThePlayheadOnceEnabled) {
 
     const auto state = engine_.latestState();
     ASSERT_TRUE(state.has_value());
-    // Without looping this would be 2 * kNumFrames (512); wrapping back
-    // into a ~48-frame-long region makes the exact value depend on
-    // fmod-wrap arithmetic, so this only asserts it's nowhere near the
-    // unwrapped value rather than duplicating LoopCursor::wrap's own math.
+
     EXPECT_LT(state->playheadFrames, 2 * kNumFrames);
 }
 
@@ -179,44 +159,29 @@ TEST_F(AudioEngineTest, LoopRegionHasNoEffectUntilEnabled) {
 
     const auto state = engine_.latestState();
     ASSERT_TRUE(state.has_value());
-    EXPECT_EQ(state->playheadFrames, 2 * kNumFrames);  // no wrap: loop never enabled
+    EXPECT_EQ(state->playheadFrames, 2 * kNumFrames);
 }
 
 TEST_F(AudioEngineTest, LatestStateReturnsNulloptWhenNothingNewWasPublished) {
     ASSERT_TRUE(engine_.postCommand(PlayCommand{}));
     process();
     ASSERT_TRUE(engine_.latestState().has_value());
-    EXPECT_FALSE(engine_.latestState().has_value());  // already drained
+    EXPECT_FALSE(engine_.latestState().has_value());
 }
 
-// Not part of AudioEngineTest's fixture (which builds a fixed
-// Oscillator->Gain graph in its constructor): this is the decisive test for
-// the whole point of wiring a real Transport into AudioEngine (post-Fase
-// 14, "motore unico" — see ARCHITECTURE.md). Before this change, every
-// GraphEngine driven by AudioEngine always saw a TransportSnapshot frozen
-// at positionSeconds == 0, so a ClipPlayerNode (or any other node reading
-// the transport for real) could never work correctly through AudioEngine —
-// which is exactly why every GUI playback controller had built its own
-// private GraphEngine + manual playhead instead. A ClipPlayerNode wired
-// directly into AudioEngine's own graph, with round block-size/sample-rate
-// numbers chosen so block boundaries land exactly on the clip's own start,
-// must now see its own project-time playback position advance for real.
 TEST(AudioEngineTransportIntegrationTest, ClipPlayerNodeSeesARealAdvancingTransportPositionThroughAudioEngine) {
     constexpr std::uint32_t kBlockFrames = 100;
-    constexpr double kRate = 1000.0;  // 100 frames/block == exactly 0.1s/block
+    constexpr double kRate = 1000.0;
     constexpr float kClipLevel = 0.42f;
 
     AudioEngine engine(kBlockFrames);
 
     auto buffer = std::make_shared<daw::core::clip::AudioSampleBuffer>();
     buffer->sampleRate = kRate;
-    buffer->channels.assign(1, std::vector<float>(static_cast<std::size_t>(0.5 * kRate), kClipLevel));  // 0.5s
+    buffer->channels.assign(1, std::vector<float>(static_cast<std::size_t>(0.5 * kRate), kClipLevel));
 
-    // Starts at project second 0.2 — exactly the third block's own start,
-    // so which block first goes audible is unambiguous, not a rounding
-    // question.
     auto clipNode =
-        std::make_unique<daw::core::graph::nodes::ClipPlayerNode>(buffer, /*clipStartPositionSeconds=*/0.2, false);
+        std::make_unique<daw::core::graph::nodes::ClipPlayerNode>(buffer, 0.2, false);
     const auto clipId = engine.graph().addNode(std::move(clipNode));
     engine.graph().setMaster(clipId);
     ASSERT_TRUE(engine.graph().build());
@@ -233,31 +198,22 @@ TEST(AudioEngineTransportIntegrationTest, ClipPlayerNodeSeesARealAdvancingTransp
     };
 
     ASSERT_TRUE(engine.postCommand(PlayCommand{}));
-    process();  // block 1: project time [0.0, 0.1) — before the clip's own start (0.2s)
+    process();
     EXPECT_TRUE(blockIsSilent());
-    process();  // block 2: project time [0.1, 0.2) — still before the clip's own start
+    process();
     EXPECT_TRUE(blockIsSilent());
-    process();  // block 3: project time [0.2, 0.3) — the clip's own start; fully inside it
+    process();
     EXPECT_TRUE(blockIsAtClipLevel());
 }
 
-// Companion to the ClipPlayerNode integration test above, for MidiClipPlayerNode
-// (post-Fase 14, "Arrangement view unificata"): before AudioEngine populated a
-// real musicalPositionValid/tempoValid TransportSnapshot, this node always fell
-// back to its own free-running sample counter (see its own class comment),
-// completely disconnected from the real project transport — clip.startPositionBeats
-// was honored only in that free-running node's own local arithmetic, never
-// against the shared project timeline. Block size/sample rate chosen so block
-// boundaries land exactly on the clip's own start (0.4 beats == 0.2s at the
-// default 120 BPM TempoMap AudioEngine constructs itself with).
 TEST(AudioEngineTransportIntegrationTest, MidiClipPlayerNodeSeesARealAdvancingMusicalPositionThroughAudioEngine) {
     constexpr std::uint32_t kBlockFrames = 4800;
-    constexpr double kRate = 48000.0;  // 4800 frames/block == exactly 0.1s/block
+    constexpr double kRate = 48000.0;
 
     AudioEngine engine(kBlockFrames);
 
     auto clip = std::make_shared<daw::core::midi::MidiClip>();
-    clip->startPositionBeats = 0.4;  // 0.2s at 120 BPM — the third block's own start
+    clip->startPositionBeats = 0.4;
     daw::core::midi::MidiNoteEvent note;
     note.startBeat = 0.0;
     note.durationBeats = 100.0;
@@ -278,18 +234,14 @@ TEST(AudioEngineTransportIntegrationTest, MidiClipPlayerNodeSeesARealAdvancingMu
     const auto blockIsSilent = [&] { return std::all_of(output.begin(), output.end(), [](float v) { return v == 0.0f; }); };
 
     ASSERT_TRUE(engine.postCommand(PlayCommand{}));
-    process();  // block 1: project time [0.0, 0.1) — before the clip's own start (0.2s)
+    process();
     EXPECT_TRUE(blockIsSilent());
-    process();  // block 2: project time [0.1, 0.2) — still before the clip's own start
+    process();
     EXPECT_TRUE(blockIsSilent());
-    process();  // block 3: project time [0.2, 0.3) — the clip's own start; the note triggers
+    process();
     EXPECT_FALSE(blockIsSilent());
 }
 
-// Spy node that only records the TransportSnapshot it was given — timeSig*
-// has no audible effect on any built-in node today (see ARCHITECTURE.md),
-// so this is the only way to assert it actually reached a node instead of
-// staying stuck at AudioEngine::timeSignatureMap()'s own default.
 class TransportSpyNode final : public daw::core::graph::IAudioGraphNode {
 public:
     void process(const daw::core::graph::AudioBlockContext& context) noexcept override {
@@ -324,5 +276,5 @@ TEST(AudioEngineTransportIntegrationTest, TimeSignatureMapReachesTheTransportSna
     EXPECT_EQ(spyPtr->lastTransport.timeSigDenominator, 4u);
 }
 
-}  // namespace
-}  // namespace daw::application
+}
+}

@@ -17,8 +17,7 @@ TEST(QuantizeTest, NonMultipleRoundsUpToNextBoundary) {
 }
 
 TEST(QuantizeTest, NeverRoundsDown) {
-    // The whole point of launch quantization: it must never trigger earlier
-    // than requested.
+
     for (double beat = 0.0; beat < 8.0; beat += 0.37) {
         EXPECT_GE(nextQuantizedBeat(beat, 1.0), beat);
     }
@@ -29,5 +28,5 @@ TEST(QuantizeTest, NonPositiveGridReturnsPositionUnchanged) {
     EXPECT_DOUBLE_EQ(nextQuantizedBeat(5.5, -1.0), 5.5);
 }
 
-}  // namespace
-}  // namespace daw::core::looping
+}
+}

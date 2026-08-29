@@ -15,12 +15,6 @@ class Module;
 
 namespace daw::infrastructure::plugin_formats::vst3 {
 
-// VST3 SDK adapter for daw::core::plugin_host::IPluginHost. Built on the
-// SDK's own host-side helper classes (VST3::Hosting::Module for
-// cross-platform .vst3 loading, Vst::PlugProvider for component/controller
-// creation and connection) rather than a hand-rolled COM implementation —
-// see ARCHITECTURE.md Fase 10, decisione 3: the same path Steinberg's own
-// reference tools (validator, editorhost) are built on.
 class Vst3PluginHost final : public daw::core::plugin_host::IPluginHost {
 public:
     Vst3PluginHost();
@@ -39,15 +33,11 @@ public:
     [[nodiscard]] std::string lastErrorMessage() const override;
 
 private:
-    // A Module's code must stay mapped for as long as any IPluginInstance
-    // created from it is alive — cached here (by path) rather than letting
-    // each instantiate() call load-and-discard the module, since one module
-    // can expose several plug-in classes and scan()/instantiate() are
-    // typically called for the same path more than once.
+
     std::shared_ptr<VST3::Hosting::Module> loadModule(const std::filesystem::path& path, std::string& error);
 
     std::unordered_map<std::string, std::shared_ptr<VST3::Hosting::Module>> moduleCache_;
     std::string lastError_;
 };
 
-}  // namespace daw::infrastructure::plugin_formats::vst3
+}

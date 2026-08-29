@@ -1,14 +1,3 @@
-// Fase 14 (scope ridotto) + "Arrangement view unificata" (post-Fase 14): la
-// GUI reale sotto src/gui/, a differenza di tools/gui_debug (ad-hoc, fuori
-// dall'architettura a fasi). Un'unica schermata, non più un tab bar: Piano
-// Roll e Clip Editor non sono più tab separati, ma editor inline della vista
-// Arrangement stessa (aperti selezionando un clip MIDI o audio sulla
-// timeline) — vedi gui/arrangement/arrangement_view.hpp per il dettaglio.
-//
-// Un solo PlaybackEngine condiviso (ARCHITECTURE.md 20decies/20undecies):
-// caricare il progetto sostituisce semplicemente quello che c'era prima,
-// come aprire un nuovo documento in un editor single-document.
-
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -55,19 +44,15 @@ int main() {
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 
-    // The one shared motore for the whole app (post-Fase 14 — see
-    // ARCHITECTURE.md 20undecies).
     PlaybackEngine playbackEngine;
 
     std::vector<ArrangementTrack> arrangementTracks;
     ArrangementView arrangementView;
-    TempoMap projectTempoMap;  // the project's single shared tempo (see ArrangementView's own toolbar BPM control)
+    TempoMap projectTempoMap;
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
         glfwPollEvents();
-        // Once per frame: caches AudioEngine's latest published state so
-        // every isPlaying()/playheadFrames() read below this point sees one
-        // consistent snapshot (see PlaybackEngine::update()).
+
         playbackEngine.update();
 
         ImGui_ImplOpenGL3_NewFrame();

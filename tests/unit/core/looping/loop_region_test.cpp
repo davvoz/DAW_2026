@@ -16,5 +16,5 @@ TEST(LoopRegionTest, IsValidWhenEndIsAfterStart) {
     EXPECT_FALSE((LoopRegion{4.0, 0.0}.isValid()));
 }
 
-}  // namespace
-}  // namespace daw::core::looping
+}
+}

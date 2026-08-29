@@ -41,4 +41,4 @@ void NoteInspectorView::draw(std::vector<MidiNoteEvent>& notes, std::optional<st
     }
 }
 
-}  // namespace daw::gui::inspector
+}

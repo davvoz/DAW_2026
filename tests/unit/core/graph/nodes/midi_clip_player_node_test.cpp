@@ -44,10 +44,6 @@ TransportSnapshot makeValidTransport(double positionQuarterNotes) {
     return transport;
 }
 
-// Reference sine+AR-envelope formula independently re-derived from
-// dsp/midi/simple_synth_voice.hpp's documented spec — same discipline as
-// simple_synth_voice_test.cpp and the Fase 10 VST3 float-widening test:
-// this exercises the shape of the computation, not just "non-silence".
 std::vector<float> expectedSignal(float frequencyHz, float velocityGain, std::size_t numSamples) {
     constexpr float kAttackSeconds = 0.005f;
     std::vector<float> out(numSamples, 0.0f);
@@ -94,7 +90,7 @@ TEST(MidiClipPlayerNodeTest, NoteOnsetIsSampleAccurateWithinTheBlock) {
     for (std::uint32_t i = 0; i < kOffset; ++i) {
         ASSERT_EQ(out[i], 0.0f) << "sample " << i;
     }
-    // Pitch 69 (A4) = 440Hz; velocity 127 -> velocityGain 1.0.
+
     const std::vector<float> expected = expectedSignal(440.0f, 1.0f, kNumFrames - kOffset);
     for (std::uint32_t i = kOffset; i < kNumFrames; ++i) {
         ASSERT_NEAR(out[i], expected[i - kOffset], 1e-4f) << "sample " << i;
@@ -109,9 +105,6 @@ TEST(MidiClipPlayerNodeTest, NoteOffIsScheduledAndTheVoiceEventuallyGoesSilent) 
 
     MidiClipPlayerNode node(clip);
 
-    // Attack (~240 samples) + duration (200 samples, elapsed within block 0)
-    // + release (~2400 samples at 48kHz) fits comfortably within 10 blocks
-    // of 512 frames (5120 samples).
     constexpr int kNumBlocks = 10;
     std::vector<float> lastBlock;
     for (int b = 0; b < kNumBlocks; ++b) {
@@ -173,7 +166,7 @@ TEST(MidiClipPlayerNodeTest, LengthBeatsPreventsANoteAtOrAfterItFromEverTriggeri
         clip->notes.push_back(MidiNoteEvent{
             .pitch = 69, .velocity = 127, .channel = 0, .startBeat = 100 * beatsPerSample, .durationBeats = 50 * beatsPerSample});
         if (setLength) {
-            clip->lengthBeats = 100 * beatsPerSample;  // note starts exactly at the cutoff
+            clip->lengthBeats = 100 * beatsPerSample;
         }
         return clip;
     };
@@ -203,7 +196,7 @@ TEST(MidiClipPlayerNodeTest, FreeRunningFallbackAdvancesAcrossBlocksWhenTranspor
     constexpr std::uint32_t kBlockFrames = 256;
     constexpr double kFallbackTempoBpm = 120.0;
     const double beatsPerSample = (kFallbackTempoBpm / 60.0) / kSampleRate;
-    constexpr std::uint32_t kAbsoluteOnsetSample = 562;  // falls in block index 2, offset 50
+    constexpr std::uint32_t kAbsoluteOnsetSample = 562;
 
     auto clip = std::make_shared<MidiClip>();
     clip->notes.push_back(MidiNoteEvent{.pitch = 69,
@@ -223,7 +216,7 @@ TEST(MidiClipPlayerNodeTest, FreeRunningFallbackAdvancesAcrossBlocksWhenTranspor
         lastOut = out;
     }
 
-    constexpr std::uint32_t kExpectedOffset = kAbsoluteOnsetSample - 2 * kBlockFrames;  // 562 - 512 = 50
+    constexpr std::uint32_t kExpectedOffset = kAbsoluteOnsetSample - 2 * kBlockFrames;
     for (std::uint32_t i = 0; i < kExpectedOffset; ++i) {
         ASSERT_EQ(lastOut[i], 0.0f) << "sample " << i;
     }
@@ -269,5 +262,5 @@ TEST(MidiClipPlayerNodeTest, Cc7AppliesAsABlockGranularityGainMultiplier) {
     }
 }
 
-}  // namespace
-}  // namespace daw::core::graph::nodes
+}
+}

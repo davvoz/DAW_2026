@@ -37,4 +37,4 @@ void applyGroove(std::vector<MidiNoteEvent>& notes, const GrooveTemplate& groove
     }
 }
 
-}  // namespace daw::core::midi
+}

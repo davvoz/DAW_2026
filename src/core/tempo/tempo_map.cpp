@@ -6,10 +6,6 @@
 namespace daw::core::tempo {
 namespace {
 
-// Elapsed seconds from `a.beatPosition` over the first `beatSpanIntoSegment`
-// beats of the segment [a, b). For a Ramp segment, bpm varies linearly in
-// beats, so this integrates 60/bpm(x) dx in closed form (see
-// ARCHITECTURE.md Fase 7, decisione 2).
 double segmentSeconds(const TempoPoint& a, const TempoPoint& b, double beatSpanIntoSegment) {
     if (a.curveToNext == TempoCurveType::Jump || beatSpanIntoSegment == 0.0) {
         return beatSpanIntoSegment * 60.0 / a.bpm;
@@ -26,8 +22,6 @@ double segmentSeconds(const TempoPoint& a, const TempoPoint& b, double beatSpanI
     return (60.0 / slope) * std::log(bpmAtEnd / a.bpm);
 }
 
-// Inverse of segmentSeconds: how many beats into the segment elapse over
-// `secondsIntoSegment` seconds.
 double segmentBeatsForSeconds(const TempoPoint& a, const TempoPoint& b, double secondsIntoSegment) {
     if (a.curveToNext == TempoCurveType::Jump) {
         return secondsIntoSegment * a.bpm / 60.0;
@@ -44,7 +38,7 @@ double segmentBeatsForSeconds(const TempoPoint& a, const TempoPoint& b, double s
     return (bpmAtBeat - a.bpm) / slope;
 }
 
-}  // namespace
+}
 
 TempoMap::TempoMap() {
     points_.push_back(TempoPoint{0.0, 120.0, TempoCurveType::Jump});
@@ -130,12 +124,7 @@ double TempoMap::bpmAtBeat(double beatPosition) const {
     for (std::size_t i = 0; i + 1 < points_.size(); ++i) {
         const TempoPoint& a = points_[i];
         const TempoPoint& b = points_[i + 1];
-        // Strict '<', not '<=': a point's own bpm takes effect starting
-        // exactly at its own beatPosition (a Jump *at* beat 4 means the new
-        // tempo is already in effect at beat 4, not the old one ending) —
-        // landing exactly on `b` falls through to the next iteration, where
-        // `b` becomes `a` and its own bpm is returned by that branch (or by
-        // the final points_.back().bpm fallback if `b` is the last point).
+
         if (beatPosition < b.beatPosition) {
             if (a.curveToNext == TempoCurveType::Jump) {
                 return a.bpm;
@@ -152,4 +141,4 @@ double TempoMap::bpmAtBeat(double beatPosition) const {
     return points_.back().bpm;
 }
 
-}  // namespace daw::core::tempo
+}

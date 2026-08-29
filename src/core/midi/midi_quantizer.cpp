@@ -14,7 +14,7 @@ double snapTowards(double position, double gridResolutionBeats, float strengthPe
     return position + (target - position) * t;
 }
 
-}  // namespace
+}
 
 void quantizeNotes(std::vector<MidiNoteEvent>& notes, const QuantizeSettings& settings) {
     if (settings.gridResolutionBeats <= 0.0) {
@@ -31,4 +31,4 @@ void quantizeNotes(std::vector<MidiNoteEvent>& notes, const QuantizeSettings& se
     }
 }
 
-}  // namespace daw::core::midi
+}

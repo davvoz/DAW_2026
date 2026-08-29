@@ -20,10 +20,6 @@ using daw::core::routing::MixerSendId;
 namespace {
 float dbToLinear(float db) { return std::pow(10.0f, db / 20.0f); }
 
-// The node whose output represents a channel's fully-processed signal:
-// after PanNode for mono channels (see ARCHITECTURE.md Fase 11, decisione
-// 2), otherwise the gain node itself. This is what a send taps and what a
-// destination bus receives.
 NodeId channelOutputNodeId(const MixerChannel& channel) {
     return channel.panNodeId.value_or(channel.gainNodeId);
 }
@@ -31,7 +27,7 @@ NodeId channelOutputNodeId(const MixerChannel& channel) {
 std::uint32_t channelOutputChannelCount(const MixerChannel& channel) {
     return channel.panNodeId.has_value() ? 2u : channel.numChannels;
 }
-}  // namespace
+}
 
 Mixer::Mixer(GraphEngine& graph) : graph_(graph) {}
 
@@ -87,11 +83,6 @@ MixerSendId Mixer::addSend(MixerChannelId source, MixerBusId destination, float 
     send.levelDb = levelDb;
     send.gainNodeId = graph_.addNode(std::make_unique<GainNode>(channelOutputChannelCount(channel), dbToLinear(levelDb)));
 
-    // Fan-out: channelOutputNodeId(channel) already feeds the channel's
-    // primary destination (connected in addChannel()); this second
-    // connect() gives that same node a second consumer (see
-    // ARCHITECTURE.md Fase 11, decisione 4 — the first real exercise of
-    // GraphEngine's fan-out, previously untested).
     graph_.connect(channelOutputNodeId(channel), send.gainNodeId);
     graph_.connect(send.gainNodeId, destinationBus.gainNodeId);
 
@@ -114,7 +105,7 @@ std::vector<SetNodeParameterCommand> Mixer::setChannelPan(MixerChannelId id, flo
     auto& channel = channels_.at(static_cast<std::uint32_t>(id));
     channel.pan = pan;
     if (!channel.panNodeId.has_value()) {
-        return {};  // stereo channel, no PanNode to address
+        return {};
     }
     return {SetNodeParameterCommand{*channel.panNodeId, PanNode::kPanParameter, pan}};
 }
@@ -157,11 +148,7 @@ bool Mixer::anyChannelSoloed() const noexcept {
 }
 
 std::vector<SetNodeParameterCommand> Mixer::recomputeChannelEffectiveGains() {
-    // One command per channel every time a mute/solo/gain change happens,
-    // not only for channels whose effective value actually changed:
-    // recomputes are infrequent (GUI-triggered, not per-block), and posting
-    // a handful of harmless redundant commands is simpler than tracking a
-    // second "last applied gain" per channel just to suppress them.
+
     std::vector<SetNodeParameterCommand> commands;
     const bool someSoloed = anyChannelSoloed();
     for (const auto& channel : channels_) {
@@ -172,4 +159,4 @@ std::vector<SetNodeParameterCommand> Mixer::recomputeChannelEffectiveGains() {
     return commands;
 }
 
-}  // namespace daw::application
+}

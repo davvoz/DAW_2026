@@ -30,12 +30,10 @@ TEST(TripleBufferPublisherTest, MultiplePublishesBeforeAnyReadExposeOnlyTheLates
 }
 
 TEST(TripleBufferPublisherTest, WriterAndReaderNeverObserveTornOrOutOfRangeState) {
-    // Regression guard for the wait-free swap: with a real writer and reader
-    // thread racing, read() must always return one of the values the writer
-    // actually published, never a torn/garbage struct.
+
     struct Payload {
         int a{0};
-        int b{0};  // invariant: b == a * 2
+        int b{0};
     };
 
     TripleBufferPublisher<Payload> publisher;
@@ -63,5 +61,5 @@ TEST(TripleBufferPublisherTest, WriterAndReaderNeverObserveTornOrOutOfRangeState
     EXPECT_GT(observations, 0);
 }
 
-}  // namespace
-}  // namespace daw::core::graph
+}
+}

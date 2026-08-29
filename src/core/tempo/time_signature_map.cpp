@@ -6,8 +6,6 @@
 namespace daw::core::tempo {
 namespace {
 
-// The signature segment that contains bar `bar`: the bar where the segment
-// starts, the beat offset at that bar, and the beatsPerBar governing it.
 struct BarSegment {
     std::int64_t barIndex{0};
     double beatAtStart{0.0};
@@ -34,7 +32,7 @@ BarSegment segmentForBar(const std::vector<TimeSignaturePoint>& points, std::int
     return BarSegment{segBar, segBeat, points.back().beatsPerBar()};
 }
 
-}  // namespace
+}
 
 TimeSignatureMap::TimeSignatureMap() {
     points_.push_back(TimeSignaturePoint{0, 4, 4});
@@ -102,11 +100,6 @@ MusicalPosition TimeSignatureMap::beatToMusicalPosition(double beatPosition) con
     const double frac = beatIntoBar - static_cast<double>(beatIndex);
     auto tick = static_cast<std::uint32_t>(std::llround(frac * static_cast<double>(kTicksPerBeat)));
 
-    // Rounding can push `tick` up to kTicksPerBeat itself (e.g. frac ==
-    // 0.9999999999999 rounds to 960/960), which would violate the documented
-    // [0, kTicksPerBeat) invariant. Carry the overflow into beatIndex, and
-    // from there into bar, the same way a carry ripples through any
-    // fixed-radix position.
     if (tick >= kTicksPerBeat) {
         tick = 0;
         ++beatIndex;
@@ -138,4 +131,4 @@ double TimeSignatureMap::musicalPositionToBeat(const MusicalPosition& position) 
     return seg.beatAtStart + beatOffsetInSegment + static_cast<double>(position.beatInBar) + tickFraction;
 }
 
-}  // namespace daw::core::tempo
+}

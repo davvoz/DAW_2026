@@ -16,7 +16,7 @@ class OscillatorSourceNodeTest : public ::testing::Test {
 protected:
     OscillatorSourceNodeTest() : output_(kNumFrames, -2.0f) {
         outputPointers_ = {output_.data()};
-        context_.inputs = {};  // source node: no inputs
+        context_.inputs = {};
         context_.outputs = std::span<float* const>(outputPointers_.data(), outputPointers_.size());
         context_.numFrames = kNumFrames;
         context_.sampleRate = kSampleRate;
@@ -57,9 +57,6 @@ TEST_F(OscillatorSourceNodeTest, PhaseIsContinuousAcrossBlocks) {
     secondContext.outputs = std::span<float* const>(secondPointers.data(), secondPointers.size());
     node.process(secondContext);
 
-    // A discontinuity would show up as a large jump; at 440Hz/48kHz the
-    // per-sample step is small, so consecutive samples across the block
-    // boundary should be close together, not an arbitrary reset to 0.
     EXPECT_NEAR(lastSampleOfFirstBlock, secondBlock.front(), 0.05f);
 }
 
@@ -72,5 +69,5 @@ TEST_F(OscillatorSourceNodeTest, OutOfRangeFrequencyIsClampedInsteadOfMisbehavin
     }
 }
 
-}  // namespace
-}  // namespace daw::core::graph::nodes
+}
+}

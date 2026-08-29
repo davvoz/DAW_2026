@@ -62,9 +62,9 @@ void fftImpl(std::span<std::complex<float>> data, bool inverse) {
     }
 }
 
-}  // namespace
+}
 
 void forwardFft(std::span<std::complex<float>> data) { fftImpl(data, false); }
 void inverseFft(std::span<std::complex<float>> data) { fftImpl(data, true); }
 
-}  // namespace daw::dsp::spectral
+}

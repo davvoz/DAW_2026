@@ -6,7 +6,7 @@ namespace daw::infrastructure::memory {
 namespace {
 
 TEST(AudioBufferPoolTest, AcquireReturnsBufferOfRequestedCapacity) {
-    AudioBufferPool pool(/*bufferCapacityFrames=*/128, /*numBuffers=*/2);
+    AudioBufferPool pool(128, 2);
     PooledBuffer buffer = pool.acquire();
     ASSERT_TRUE(buffer.valid());
     EXPECT_EQ(buffer.samples().size(), 128u);
@@ -44,11 +44,11 @@ TEST(AudioBufferPoolTest, MoveTransfersOwnershipWithoutDoubleRelease) {
     ASSERT_TRUE(first.valid());
 
     PooledBuffer second = std::move(first);
-    EXPECT_FALSE(first.valid());   // moved-from is empty
+    EXPECT_FALSE(first.valid());
     EXPECT_TRUE(second.valid());
-    EXPECT_EQ(pool.numFreeBuffers(), 0u);  // still checked out, just by `second`
+    EXPECT_EQ(pool.numFreeBuffers(), 0u);
 
-    second = PooledBuffer{};  // drop it explicitly
+    second = PooledBuffer{};
     EXPECT_EQ(pool.numFreeBuffers(), 1u);
 }
 
@@ -65,5 +65,5 @@ TEST(AudioBufferPoolTest, DifferentAcquisitionsDoNotAlias) {
     EXPECT_FLOAT_EQ(b.samples()[0], 2.0f);
 }
 
-}  // namespace
-}  // namespace daw::infrastructure::memory
+}
+}

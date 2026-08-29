@@ -51,7 +51,7 @@ TEST(MarkerTrackTest, MoveMarkerReSortsWhenOrderChanges) {
     MarkerTrack track;
     track.insertMarker(MusicalMarker{0.0, "Intro"});
     track.insertMarker(MusicalMarker{4.0, "Verse"});
-    track.moveMarker(0, 10.0);  // move "Intro" past "Verse"
+    track.moveMarker(0, 10.0);
 
     ASSERT_EQ(track.numMarkers(), 2u);
     EXPECT_EQ(track.marker(0).name, "Verse");
@@ -59,5 +59,5 @@ TEST(MarkerTrackTest, MoveMarkerReSortsWhenOrderChanges) {
     EXPECT_DOUBLE_EQ(track.marker(1).beatPosition, 10.0);
 }
 
-}  // namespace
-}  // namespace daw::core::timeline
+}
+}

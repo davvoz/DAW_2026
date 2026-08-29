@@ -9,7 +9,7 @@ namespace {
 constexpr double kAccentFrequencyHz = 1567.0;
 constexpr double kRegularFrequencyHz = 1046.5;
 constexpr double kDecayTimeConstantSeconds = 0.005;
-}  // namespace
+}
 
 void synthesizeClick(std::span<float> output, double sampleRate, bool accent) noexcept {
     if (output.empty() || sampleRate <= 0.0) {
@@ -29,4 +29,4 @@ void synthesizeClick(std::span<float> output, double sampleRate, bool accent) no
     }
 }
 
-}  // namespace daw::dsp::metronome
+}

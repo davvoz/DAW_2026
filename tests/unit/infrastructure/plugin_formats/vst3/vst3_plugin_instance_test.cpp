@@ -25,10 +25,6 @@ using daw::core::plugin_host::PluginDescriptor;
 constexpr double kSampleRate = 44100.0;
 constexpr std::uint32_t kBlockFrames = 1024;
 
-// ADelay's own parameter tags (public.sdk/samples/vst/adelay/source/adelayids.h):
-// kDelayId = 100 (seconds, actually applied in process()), kBypassId = 101
-// (read but never wired into process() by the sample itself — not usable
-// as an "automation reaches the DSP" proof, unlike kDelayId).
 constexpr std::uint32_t kDelayParamId = 100;
 
 std::filesystem::path adelayBundleDirectory() {
@@ -83,15 +79,6 @@ TEST(Vst3PluginInstanceTest, ProcessProducesFiniteCorrectlySizedOutput) {
     EXPECT_EQ(block.outputL.size(), kBlockFrames);
 }
 
-// The decisive test: proves a parameter set via setParameterRealtime()
-// actually reaches the plug-in's DSP through the VST3 inputParameterChanges
-// queue — not just sitting inert in this adapter's own pending-value cache.
-// A delay line gives an exact, sample-accurate assertion (unlike a vaguer
-// "louder/quieter" check): with delay=10ms at 44100Hz, an impulse at frame
-// 0 must reappear at exactly frame 441, nowhere else — see ARCHITECTURE.md
-// Fase 10 Design Review for why this replaced a gain on/off test (ADelay's
-// own bypass parameter is read but never wired into its process(), so it
-// wouldn't prove anything).
 TEST(Vst3PluginInstanceTest, DelayParameterMovesTheImpulseToTheExactExpectedSample) {
     Vst3PluginHost host;
     auto instance = instantiateAdelay(host);
@@ -105,13 +92,6 @@ TEST(Vst3PluginInstanceTest, DelayParameterMovesTheImpulseToTheExactExpectedSamp
     block.inputR[0] = 1.0f;
     instance->process(block.context(kSampleRate));
 
-    // ADelay computes (int32)(mDelay * sampleRate) in double, where mDelay
-    // is our float32 kDelaySeconds widened to double by the VST3 parameter
-    // queue (ParamValue is double) — 0.01f is not exactly representable,
-    // so the true product is a hair under 441.0 and truncates to 440, not
-    // the 441 a naive "0.01 * 44100" mental calculation would suggest.
-    // Matching that exact widening + truncation here, not rounding, is
-    // what makes this an exact test instead of an approximate one.
     const auto expectedOnset =
         static_cast<std::size_t>(static_cast<double>(kDelaySeconds) * kSampleRate);
     std::size_t onset = 0;
@@ -151,5 +131,5 @@ TEST(Vst3PluginInstanceTest, SequentialProcessCallsAtVaryingBlockSizesDoNotDegra
     }
 }
 
-}  // namespace
-}  // namespace daw::infrastructure::plugin_formats::vst3
+}
+}

@@ -21,4 +21,4 @@ std::shared_ptr<AudioSampleBuffer> makeSineToneBuffer(float frequencyHz, float d
     return buffer;
 }
 
-}  // namespace daw::gui::common
+}

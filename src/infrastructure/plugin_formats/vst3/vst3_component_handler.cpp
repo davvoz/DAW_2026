@@ -19,4 +19,4 @@ Steinberg::tresult PLUGIN_API Vst3ComponentHandler::restartComponent(Steinberg::
     return Steinberg::kResultOk;
 }
 
-}  // namespace daw::infrastructure::plugin_formats::vst3
+}

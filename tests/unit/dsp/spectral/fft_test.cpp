@@ -89,5 +89,5 @@ TEST(FftTest, ParsevalTheoremHoldsWithinTolerance) {
     EXPECT_NEAR(timeEnergy, freqEnergy, timeEnergy * 1e-3);
 }
 
-}  // namespace
-}  // namespace daw::dsp::spectral
+}
+}

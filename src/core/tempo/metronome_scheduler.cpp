@@ -24,9 +24,6 @@ std::vector<MetronomeClickEvent> scheduleMetronomeClicks(const TempoMap& tempoMa
             break;
         }
 
-        // Clamp against floating-point round-trip error at the window's own
-        // start boundary (beatToSeconds(secondsToBeat(startSeconds)) can
-        // land a fraction of a sample before startSeconds).
         const double rawSamples = std::max(0.0, (clickSeconds - startSeconds) * sampleRate);
         const auto sampleOffset = static_cast<std::uint32_t>(std::llround(rawSamples));
 
@@ -39,4 +36,4 @@ std::vector<MetronomeClickEvent> scheduleMetronomeClicks(const TempoMap& tempoMa
     return events;
 }
 
-}  // namespace daw::core::tempo
+}

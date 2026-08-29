@@ -9,7 +9,7 @@ namespace daw::core::graph::nodes {
 namespace {
 constexpr float kMinPan = -1.0f;
 constexpr float kMaxPan = 1.0f;
-}  // namespace
+}
 
 PanNode::PanNode(float initialPan) : pan_(std::clamp(initialPan, kMinPan, kMaxPan)) {
     recomputeGains();
@@ -39,4 +39,4 @@ void PanNode::setParameterRealtime(NodeParameterId id, float value) noexcept {
     }
 }
 
-}  // namespace daw::core::graph::nodes
+}

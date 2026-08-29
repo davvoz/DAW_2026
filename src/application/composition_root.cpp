@@ -31,15 +31,6 @@ using daw::core::midi::MidiClip;
 using daw::core::midi::MidiNoteEvent;
 using daw::core::midi::QuantizeSettings;
 
-// The device negotiates the actual block size at open() time and may pick
-// something other than what we ask for (RtAudioDeviceIO does not currently
-// surface the negotiated value back to the caller, and even if it did,
-// AudioEngine has to exist *before* open() is called since it's the
-// callback). Sizing the scratch pool to a fixed, generous upper bound sidesteps
-// that chicken-and-egg problem entirely: AudioEngine::onAudioBlock() already
-// falls back to silence if a block ever exceeds the pool's capacity, so this
-// is also the answer to "what happens with a 4096-sample block size" from
-// the architecture review checklist, not just an arbitrary constant.
 constexpr std::uint32_t kMaxBlockFrames = 4096;
 
 void printState(const char* label, const std::optional<EngineState>& state) {
@@ -51,16 +42,6 @@ void printState(const char* label, const std::optional<EngineState>& state) {
               << " playhead=" << state->playheadFrames << " peak=" << state->peakLevel << '\n';
 }
 
-// Builds a small demo clip: a 4-note arpeggio (C4-E4-G4-C5) with each start
-// deliberately jittered off a 16th-note grid, so quantizeNotes() has a
-// visible/audible effect to demonstrate; then a swing groove is applied on
-// top (a musically real "quantize then groove" workflow, not two isolated
-// unit-test snippets); a CC7 (channel volume) event halves the level
-// halfway through the loop, so the CC data model is verified as actually
-// audible, not just stored (see ARCHITECTURE.md Fase 12, decisione 4).
-// `loopEnabled` keeps it sounding for the whole demo window regardless of
-// exact timing (see decisione 5: MidiClipPlayerNode is free-running here,
-// since AudioEngine doesn't drive a real advancing Transport yet).
 std::shared_ptr<const MidiClip> buildDemoMidiClip() {
     auto clip = std::make_shared<MidiClip>();
     clip->name = "Demo Arpeggio";
@@ -73,7 +54,7 @@ std::shared_ptr<const MidiClip> buildDemoMidiClip() {
     };
     daw::core::midi::quantizeNotes(clip->notes,
                                     QuantizeSettings{.gridResolutionBeats = 0.25, .strengthPercent = 100.0f});
-    daw::core::midi::applyGroove(clip->notes, GrooveTemplate::makeSwing(/*stepGridBeats=*/0.25, /*swingPercent=*/66.0f));
+    daw::core::midi::applyGroove(clip->notes, GrooveTemplate::makeSwing(0.25, 66.0f));
 
     clip->ccEvents = {
         MidiCcEvent{.controller = 7, .value = 127, .channel = 0, .beat = 0.0},
@@ -85,20 +66,6 @@ std::shared_ptr<const MidiClip> buildDemoMidiClip() {
     return clip;
 }
 
-// Builds the Phase 3 demo graph: Oscillator -> Gain -> Pan -> Bus -> Master,
-// the exact chain from the original brief (minus Warp/PluginChain, which
-// don't exist yet) — since Fase 11, built through the reusable `Mixer`
-// class instead of wiring GainNode/PanNode by hand: this is the first time
-// Mixer (and GraphEngine's fan-in summing underneath it) gets exercised on
-// real hardware rather than just in unit tests (though today Bus still has
-// only a single producer — the one channel — so summing doesn't actually
-// kick in here yet; that's covered by
-// GraphEngineTest.FanInSumsAllProducersBeforeCallingTheConsumer and
-// MixerTest's own bus/send tests). Since Fase 12, a second channel carries
-// a MidiClipPlayerNode (the built-in verification synth, see
-// ARCHITECTURE.md Fase 12, decisione 6) — the first time a node driven by
-// AudioBlockContext::transport is verified audibly on real hardware, via
-// its free-running fallback (decisione 5).
 struct DemoGraphNodes {
     daw::core::graph::NodeId oscillator;
     daw::core::routing::MixerChannelId channel;
@@ -111,15 +78,15 @@ DemoGraphNodes buildDemoGraph(GraphEngine& graph, Mixer& mixer) {
 
     const auto master = mixer.addMasterBus("Master", 2);
     const auto bus = mixer.addBus("Bus", 2, master);
-    const auto channel = mixer.addChannel("Track 1", /*numInputChannels=*/1, bus);
-    const auto midiChannel = mixer.addChannel("MIDI Synth", /*numInputChannels=*/1, bus);
+    const auto channel = mixer.addChannel("Track 1", 1, bus);
+    const auto midiChannel = mixer.addChannel("MIDI Synth", 1, bus);
     graph.connect(oscillator, mixer.channelInput(channel));
     graph.connect(midiPlayer, mixer.channelInput(midiChannel));
 
     return DemoGraphNodes{oscillator, channel, midiChannel};
 }
 
-}  // namespace
+}
 
 int runAudioSmokeTest() {
     daw::infrastructure::audio_io::RtAudioDeviceIO deviceIO;
@@ -177,10 +144,6 @@ int runAudioSmokeTest() {
         }
     };
 
-    // Channels default to unity gain (Mixer::addChannel) — start quiet
-    // rather than at full scale through real speakers; commands post fine
-    // before Play, AudioEngine::onAudioBlock() drains the queue every
-    // block regardless of play state.
     std::cout << "Impostazione gain canale iniziale a -14dB...\n";
     for (const auto& command : mixer.setChannelGainDb(nodes.channel, -14.0f)) {
         post("set-initial-gain", command);
@@ -216,4 +179,4 @@ int runAudioSmokeTest() {
     return 0;
 }
 
-}  // namespace daw::application
+}

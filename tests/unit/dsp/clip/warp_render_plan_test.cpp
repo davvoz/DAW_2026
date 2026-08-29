@@ -6,14 +6,9 @@ namespace daw::dsp::clip {
 namespace {
 
 TEST(WarpRenderPlanTest, ShortOutputStillProducesAtLeastOneChunk) {
-    // Fase 9 Design Review, fifth pass, difetto C21: an earlier version
-    // subtracted `interval` from outputTotalFrames unconditionally, so a
-    // render shorter than one interval produced finalOutputIndex == 0 —
-    // the process() loop never ran, and the whole clip came out of
-    // finish() alone (a bare tail-drain, not a real render — the direct
-    // cause of short warped clips rendering silent or badly attenuated).
-    constexpr std::size_t interval = 1323;  // ~30ms @ 44.1kHz, Complex mode
-    constexpr std::size_t outputTotalFrames = 500;  // shorter than one interval
+
+    constexpr std::size_t interval = 1323;
+    constexpr std::size_t outputTotalFrames = 500;
     const auto identity = [](double outputFrame) { return outputFrame; };
 
     const RenderPlan plan = planWarpRender(outputTotalFrames, 2646, 2646, interval, identity);
@@ -25,7 +20,7 @@ TEST(WarpRenderPlanTest, ShortOutputStillProducesAtLeastOneChunk) {
 
 TEST(WarpRenderPlanTest, ChunksCoverTheWholeOutputRangeExactlyOnce) {
     constexpr std::size_t interval = 1323;
-    constexpr std::size_t outputTotalFrames = 44100;  // 1s: several chunks plus a finish tail
+    constexpr std::size_t outputTotalFrames = 44100;
     const auto identity = [](double outputFrame) { return outputFrame; };
 
     const RenderPlan plan = planWarpRender(outputTotalFrames, 2646, 2646, interval, identity);
@@ -39,18 +34,12 @@ TEST(WarpRenderPlanTest, ChunksCoverTheWholeOutputRangeExactlyOnce) {
 }
 
 TEST(WarpRenderPlanTest, InputRangesNeverMoveBackwardOrGapAcrossChunks) {
-    // Fase 9 Design Review, fifth pass, difetto C22: an earlier version
-    // sized the initial seek on the render's *average* ratio; whenever the
-    // map's local ratio at the very start differed from that average (an
-    // ordinary case: a clip that starts slow and speeds up to compensate),
-    // the first chunk's computed inputIndex could fall *before* the seek
-    // length, silently re-consuming already-fed source material.
+
     constexpr std::size_t interval = 1323;
     constexpr std::size_t outputTotalFrames = 4 * 44100;
-    // Starts 8x slower than its eventual pace, then speeds up: local ratio
-    // at output=0 is far from the render's average ratio.
+
     const auto decelerateThenAccelerate = [](double outputFrame) -> double {
-        constexpr double breakpoint = 44100.0;  // 1s in
+        constexpr double breakpoint = 44100.0;
         if (outputFrame <= breakpoint) {
             return outputFrame * 8.0;
         }
@@ -80,12 +69,11 @@ TEST(WarpRenderPlanTest, SeekLengthReflectsInputLatencyPlusLocalRatioTimesOutput
     constexpr std::size_t inputLatency = 2646;
     constexpr std::size_t outputLatency = 2646;
     constexpr std::size_t interval = 1323;
-    // Identity ratio: local ratio at start == 1.0, so seekFrames should be
-    // exactly inputLatency + 1.0*outputLatency.
+
     const auto identity = [](double outputFrame) { return outputFrame; };
     const RenderPlan plan = planWarpRender(44100, inputLatency, outputLatency, interval, identity);
     EXPECT_EQ(plan.seekFrames, inputLatency + outputLatency);
 }
 
-}  // namespace
-}  // namespace daw::dsp::clip
+}
+}

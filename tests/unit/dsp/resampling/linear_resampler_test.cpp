@@ -28,11 +28,6 @@ std::shared_ptr<AudioSampleBuffer> makeSineBuffer(double sampleRate, double freq
     return buffer;
 }
 
-// Largest power of two <= value (forwardFft requires an exact power of two;
-// see dsp/spectral/fft.hpp) — same helper already duplicated between
-// signalsmith_time_stretch_test.cpp and clip_renderer_test.cpp; kept local
-// here too rather than extracted, same "a few similar lines beats a
-// speculative shared helper" convention already used for both.
 std::size_t largestPowerOfTwoAtMost(std::size_t value) {
     std::size_t p = 1;
     while (p * 2 <= value) {
@@ -91,11 +86,7 @@ TEST(LinearResamplerTest, DownsamplingPreservesDurationInSeconds) {
 }
 
 TEST(LinearResamplerTest, ResamplingPreservesPitchNotJustDuration) {
-    // The decisive test: a naive "reinterpret these samples at the new
-    // rate" would leave the frequency read back at
-    // 440 * (48000/44100) ~= 479Hz after upsampling 44100->48000 — this
-    // must still read as 440Hz, proving actual interpolation happened, not
-    // just a relabeled sample rate.
+
     auto source = makeSineBuffer(44100.0, 440.0, 1.0);
     const auto result = resampleToSampleRate(source, 48000.0);
 
@@ -104,7 +95,7 @@ TEST(LinearResamplerTest, ResamplingPreservesPitchNotJustDuration) {
 
 TEST(LinearResamplerTest, PreservesChannelCount) {
     auto source = makeSineBuffer(44100.0, 440.0, 0.2);
-    source->channels.push_back(source->channels[0]);  // fake stereo: 2 identical channels
+    source->channels.push_back(source->channels[0]);
 
     const auto result = resampleToSampleRate(source, 48000.0);
 
@@ -115,7 +106,7 @@ TEST(LinearResamplerTest, PreservesChannelCount) {
 TEST(LinearResamplerTest, EmptySourcePreservesChannelCountAndTargetSampleRate) {
     auto source = std::make_shared<AudioSampleBuffer>();
     source->sampleRate = 48000.0;
-    source->channels.resize(2);  // 2 channels, 0 frames
+    source->channels.resize(2);
 
     const auto result = resampleToSampleRate(source, 44100.0);
 
@@ -124,5 +115,5 @@ TEST(LinearResamplerTest, EmptySourcePreservesChannelCountAndTargetSampleRate) {
     EXPECT_DOUBLE_EQ(result->sampleRate, 44100.0);
 }
 
-}  // namespace
-}  // namespace daw::dsp::resampling
+}
+}

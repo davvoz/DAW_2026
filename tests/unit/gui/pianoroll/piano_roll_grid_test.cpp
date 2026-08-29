@@ -5,9 +5,6 @@
 namespace daw::gui::pianoroll {
 namespace {
 
-// Round numbers throughout (canvas 800x720, 8 visible beats, 36 rows of
-// exactly 20px) so round-trip assertions can use tight tolerances without
-// fighting incidental floating-point noise.
 constexpr float kCanvasX = 100.0f;
 constexpr float kCanvasY = 50.0f;
 constexpr float kCanvasWidth = 800.0f;
@@ -18,7 +15,7 @@ PianoRollGridSettings makeSettings() {
     settings.gridResolutionBeats = 0.25;
     settings.visibleBeats = 8.0;
     settings.lowestPitch = 48;
-    settings.highestPitch = 83;  // 36 rows
+    settings.highestPitch = 83;
     return settings;
 }
 
@@ -40,7 +37,7 @@ TEST(PianoRollGridTest, XToBeatIsTheExactInverseOfBeatToX) {
 TEST(PianoRollGridTest, PitchToYPlacesTheHighestPitchAtTheTopRow) {
     const auto settings = makeSettings();
     EXPECT_FLOAT_EQ(pitchToY(settings.highestPitch, kCanvasY, kCanvasHeight, settings), kCanvasY);
-    // 36 rows of 20px each -> lowest pitch is the 36th (index 35) row: canvasY + 35*20.
+
     EXPECT_FLOAT_EQ(pitchToY(settings.lowestPitch, kCanvasY, kCanvasHeight, settings), kCanvasY + 700.0f);
 }
 
@@ -71,5 +68,5 @@ TEST(PianoRollGridTest, MidiNoteNameUsesScientificPitchNotation) {
     EXPECT_EQ(midiNoteName(48), "C3");
 }
 
-}  // namespace
-}  // namespace daw::gui::pianoroll
+}
+}

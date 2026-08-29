@@ -6,12 +6,6 @@
 
 namespace daw::dsp::timestretch {
 
-// Default ITimeStretchAlgorithm implementation, backed by the Signalsmith
-// Stretch library (MIT, header-only) — see ARCHITECTURE.md Fase 5. The
-// pimpl below keeps <signalsmith-stretch/signalsmith-stretch.h> out of this
-// header entirely: the same isolation principle already applied to RtAudio
-// in RtAudioDeviceIO (Fase 1) — this is the only translation unit that
-// needs to know the library exists.
 class SignalsmithTimeStretch final : public ITimeStretchAlgorithm {
 public:
     SignalsmithTimeStretch();
@@ -39,4 +33,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace daw::dsp::timestretch
+}

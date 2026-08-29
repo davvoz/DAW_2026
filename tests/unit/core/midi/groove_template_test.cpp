@@ -13,7 +13,7 @@ TEST(GrooveTemplateTest, MakeSwingLeavesOnBeatStepUnchanged) {
 }
 
 TEST(GrooveTemplateTest, MakeSwingDelaysTheOffBeatStepProportionallyToSwingPercent) {
-    // swingPercent=75 on a 0.25-beat grid: (0.75 - 0.5) * 2 * 0.25 = 0.125.
+
     const GrooveTemplate groove = GrooveTemplate::makeSwing(0.25, 75.0f);
     EXPECT_NEAR(groove.steps[1].timingOffsetBeats, 0.125, 1e-9);
 }
@@ -33,9 +33,9 @@ TEST(GrooveTemplateTest, ApplyGrooveCyclesThroughStepsByBeatPosition) {
     };
 
     std::vector<MidiNoteEvent> notes{
-        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.0, .durationBeats = 0.25},   // step 0
-        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.3, .durationBeats = 0.25},   // step 1
-        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.6, .durationBeats = 0.25},   // step 2 % 2 = 0
+        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.0, .durationBeats = 0.25},
+        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.3, .durationBeats = 0.25},
+        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.6, .durationBeats = 0.25},
     };
     applyGroove(notes, groove);
 
@@ -53,8 +53,8 @@ TEST(GrooveTemplateTest, ApplyGrooveScalesAndClampsVelocity) {
     };
 
     std::vector<MidiNoteEvent> notes{
-        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.0, .durationBeats = 0.25},  // step 0: 50
-        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.3, .durationBeats = 0.25},  // step 1: 150 -> clamp 127
+        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.0, .durationBeats = 0.25},
+        {.pitch = 60, .velocity = 100, .channel = 0, .startBeat = 0.3, .durationBeats = 0.25},
     };
     applyGroove(notes, groove);
 
@@ -73,5 +73,5 @@ TEST(GrooveTemplateTest, ApplyGrooveIsANoOpWithEmptySteps) {
     EXPECT_NEAR(notes[0].startBeat, 0.3, 1e-9);
 }
 
-}  // namespace
-}  // namespace daw::core::midi
+}
+}

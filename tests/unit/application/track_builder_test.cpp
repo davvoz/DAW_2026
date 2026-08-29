@@ -57,12 +57,6 @@ protected:
                               TransportSnapshot{.positionSeconds = positionSeconds});
     }
 
-    // MidiClipPlayerNode only reads a real transport position when
-    // musicalPositionValid/tempoValid are set (otherwise it free-runs on its
-    // own sample counter, see its own class comment) — Midi track tests use
-    // this instead of process() above. positionBeats is passed explicitly
-    // (not derived from a TempoMap) to keep this fixture independent of
-    // tempo-map arithmetic; callers pick round numbers at an assumed 120 BPM.
     void processAtBeat(double positionBeats) {
         outputPointers_ = {outputL_.data(), outputR_.data()};
         engine_.processBlock(
@@ -82,22 +76,22 @@ TEST_F(TrackBuilderTest, SingleClipPlaysAtItsOwnStartPositionWithSilenceBeforeAn
     const MixerBusId master = mixer_.addMasterBus("Master", 2);
     Track track;
     track.name = "Track 1";
-    track.clips.push_back(makeClip(0.5f, /*startPositionSeconds=*/1.0, /*durationSeconds=*/0.5));
+    track.clips.push_back(makeClip(0.5f, 1.0, 0.5));
 
     [[maybe_unused]] const auto channelId = buildTrack(track, master, engine_, mixer_, stretch_, nullptr);
     ASSERT_TRUE(engine_.build()) << engine_.lastErrorMessage();
 
-    process(0.5);  // before the clip's own start (1.0s)
+    process(0.5);
     for (float s : outputL_) {
         EXPECT_FLOAT_EQ(s, 0.0f);
     }
 
-    process(1.2);  // inside [1.0, 1.5)
+    process(1.2);
     for (float s : outputL_) {
         EXPECT_NEAR(s, 0.5f, 1e-5f);
     }
 
-    process(2.0);  // after the clip's own end (1.5s)
+    process(2.0);
     for (float s : outputL_) {
         EXPECT_FLOAT_EQ(s, 0.0f);
     }
@@ -113,45 +107,43 @@ TEST_F(TrackBuilderTest, TwoNonOverlappingClipsEachPlayOnlyAtTheirOwnPosition) {
     [[maybe_unused]] const auto channelId = buildTrack(track, master, engine_, mixer_, stretch_, nullptr);
     ASSERT_TRUE(engine_.build()) << engine_.lastErrorMessage();
 
-    process(0.5);  // inside the first clip
+    process(0.5);
     for (float s : outputL_) {
         EXPECT_NEAR(s, 0.3f, 1e-5f);
     }
 
-    process(1.5);  // gap between the two clips
+    process(1.5);
     for (float s : outputL_) {
         EXPECT_FLOAT_EQ(s, 0.0f);
     }
 
-    process(2.5);  // inside the second clip
+    process(2.5);
     for (float s : outputL_) {
         EXPECT_NEAR(s, 0.7f, 1e-5f);
     }
 }
 
 TEST_F(TrackBuilderTest, OverlappingClipsAreSummedNotCrossfaded) {
-    // Track's own doc comment (core/project/track.hpp) documents this as a
-    // deliberate, simple V1 behavior: overlap is summed, not automatically
-    // crossfaded.
+
     const MixerBusId master = mixer_.addMasterBus("Master", 2);
     Track track;
     track.clips.push_back(makeClip(0.2f, 0.0, 2.0));
-    track.clips.push_back(makeClip(0.1f, 1.0, 2.0));  // overlaps [1.0, 2.0) with the first clip
+    track.clips.push_back(makeClip(0.1f, 1.0, 2.0));
 
     [[maybe_unused]] const auto channelId = buildTrack(track, master, engine_, mixer_, stretch_, nullptr);
     ASSERT_TRUE(engine_.build()) << engine_.lastErrorMessage();
 
-    process(0.5);  // only the first clip is active
+    process(0.5);
     for (float s : outputL_) {
         EXPECT_NEAR(s, 0.2f, 1e-5f);
     }
 
-    process(1.5);  // both clips active: summed, not crossfaded
+    process(1.5);
     for (float s : outputL_) {
         EXPECT_NEAR(s, 0.3f, 1e-5f);
     }
 
-    process(2.5);  // only the second clip is active
+    process(2.5);
     for (float s : outputL_) {
         EXPECT_NEAR(s, 0.1f, 1e-5f);
     }
@@ -183,7 +175,7 @@ TEST_F(TrackBuilderTest, ChannelIsNamedAfterTheTrackAndRoutedToTheRequestedDesti
     ASSERT_LT(static_cast<std::size_t>(channelId), mixer_.channels().size());
     EXPECT_EQ(mixer_.channels()[static_cast<std::size_t>(channelId)].name, "Drums");
 
-    process(0.5);  // reaching master proves the channel really routed to `master`
+    process(0.5);
     for (float s : outputL_) {
         EXPECT_NEAR(s, 0.4f, 1e-5f);
     }
@@ -196,7 +188,7 @@ TEST_F(TrackBuilderTest, MidiTrackPlaysItsNoteAtItsOwnStartPositionWithSilenceBe
     track.kind = TrackKind::Midi;
 
     MidiClip clip;
-    clip.startPositionBeats = 2.0;  // 1.0s at the fixture's assumed 120 BPM
+    clip.startPositionBeats = 2.0;
     MidiNoteEvent note;
     note.startBeat = 0.0;
     note.durationBeats = 100.0;
@@ -208,12 +200,12 @@ TEST_F(TrackBuilderTest, MidiTrackPlaysItsNoteAtItsOwnStartPositionWithSilenceBe
     [[maybe_unused]] const auto channelId = buildTrack(track, master, engine_, mixer_, stretch_, nullptr);
     ASSERT_TRUE(engine_.build()) << engine_.lastErrorMessage();
 
-    processAtBeat(0.0);  // before the clip's own start (beat 2.0)
+    processAtBeat(0.0);
     for (float s : outputL_) {
         EXPECT_FLOAT_EQ(s, 0.0f);
     }
 
-    processAtBeat(2.0);  // at the clip's own start: the note triggers
+    processAtBeat(2.0);
     const bool anySound = std::any_of(outputL_.begin(), outputL_.end(), [](float s) { return s != 0.0f; });
     EXPECT_TRUE(anySound);
 }
@@ -234,11 +226,7 @@ TEST_F(TrackBuilderTest, EmptyMidiTrackBuildsACleanSilentChannel) {
 }
 
 TEST_F(TrackBuilderTest, MidiTrackChannelIsMonoAutoPannedIntoTheStereoMaster) {
-    // The decisive check for the mono-synth-into-stereo-master topology
-    // (track_builder.cpp's own comment): both device channels must carry
-    // the note, not just one — proof the auto-added PanNode (Mixer::
-    // addChannel, numInputChannels==1) actually routed it, not that the
-    // channel silently only reached L.
+
     const MixerBusId master = mixer_.addMasterBus("Master", 2);
     Track track;
     track.kind = TrackKind::Midi;
@@ -261,5 +249,5 @@ TEST_F(TrackBuilderTest, MidiTrackChannelIsMonoAutoPannedIntoTheStereoMaster) {
     EXPECT_TRUE(rightHasSound);
 }
 
-}  // namespace
-}  // namespace daw::application
+}
+}

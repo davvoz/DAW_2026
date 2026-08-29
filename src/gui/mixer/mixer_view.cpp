@@ -54,7 +54,7 @@ void drawChannelStrip(Mixer& mixer, daw::gui::backend::PlaybackEngine& engine, s
 
 void drawBusStrip(Mixer& mixer, daw::gui::backend::PlaybackEngine& engine, std::size_t index, const MixerBus& bus) {
     const auto id = static_cast<MixerBusId>(static_cast<std::uint32_t>(index));
-    ImGui::PushID(static_cast<int>(1000 + index));  // separate id space from channels
+    ImGui::PushID(static_cast<int>(1000 + index));
     ImGui::BeginGroup();
     ImGui::TextUnformatted(bus.name.c_str());
 
@@ -72,7 +72,7 @@ void drawBusStrip(Mixer& mixer, daw::gui::backend::PlaybackEngine& engine, std::
     ImGui::PopID();
 }
 
-}  // namespace
+}
 
 void MixerView::draw(daw::gui::backend::PlaybackEngine& engine) {
     Mixer* mixer = engine.mixer();
@@ -93,4 +93,4 @@ void MixerView::draw(daw::gui::backend::PlaybackEngine& engine) {
     }
 }
 
-}  // namespace daw::gui::mixer
+}
