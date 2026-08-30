@@ -4,6 +4,7 @@
 #include <optional>
 
 #include "core/midi/midi_clip.hpp"
+#include "core/tempo/time_signature_map.hpp"
 #include "gui/pianoroll/piano_roll_grid.hpp"
 
 namespace daw::gui::pianoroll {
@@ -12,7 +13,7 @@ class PianoRollView {
 public:
     explicit PianoRollView(PianoRollGridSettings settings = {});
 
-    void draw(daw::core::midi::MidiClip& clip);
+    void draw(daw::core::midi::MidiClip& clip, const daw::core::tempo::TimeSignatureMap& timeSignatureMap);
 
     [[nodiscard]] const PianoRollGridSettings& settings() const noexcept { return settings_; }
 

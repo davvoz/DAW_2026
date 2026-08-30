@@ -66,7 +66,8 @@ private:
                       daw::core::tempo::TempoMap& tempoMap);
     void drawTimeline(std::vector<ArrangementTrack>& tracks, daw::gui::backend::PlaybackEngine& engine,
                        const daw::core::tempo::TempoMap& tempoMap);
-    void drawSelectedClipEditor(std::vector<ArrangementTrack>& tracks, const daw::core::tempo::TempoMap& tempoMap);
+    void drawSelectedClipEditor(std::vector<ArrangementTrack>& tracks, daw::gui::backend::PlaybackEngine& engine,
+                                 const daw::core::tempo::TempoMap& tempoMap);
 
     void drawProjectControls(std::vector<ArrangementTrack>& tracks, daw::gui::backend::PlaybackEngine& engine,
                               daw::core::tempo::TempoMap& tempoMap);

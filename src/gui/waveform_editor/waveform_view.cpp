@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <utility>
 
 #include <imgui.h>
@@ -71,10 +72,61 @@ bool tooCloseToAnExistingMarker(const std::vector<EditableWarpMarker>& markers, 
         return std::fabs(m.audioTimeSeconds - audioTimeSeconds) < kMinMarkerSeparationSeconds;
     });
 }
+
+void drawBarBeatGrid(const daw::core::tempo::TimeSignatureMap& timeSignatureMap, double clipStartPositionBeats,
+                      double minBeat, double totalBeats, ImDrawList* drawList, ImVec2 canvasPos, ImVec2 canvasSize) {
+    if (totalBeats <= 0.0) {
+        return;
+    }
+    const double maxBeat = minBeat + totalBeats;
+    const auto firstBeatIndex = static_cast<std::int64_t>(std::floor(minBeat));
+    const auto lastBeatIndex = static_cast<std::int64_t>(std::ceil(maxBeat));
+    const double pixelsPerBeat = canvasSize.x / totalBeats;
+
+    for (std::int64_t beatIndex = firstBeatIndex; beatIndex <= lastBeatIndex; ++beatIndex) {
+        const double localBeat = static_cast<double>(beatIndex);
+        if (localBeat < minBeat || localBeat > maxBeat) {
+            continue;
+        }
+        const double globalBeat = std::max(clipStartPositionBeats + localBeat, 0.0);
+        const auto musicalPos = timeSignatureMap.beatToMusicalPosition(globalBeat);
+        const bool isBarStart = musicalPos.beatInBar == 0;
+        if (!isBarStart && pixelsPerBeat <= 10.0f) {
+            continue;
+        }
+
+        const float fraction = static_cast<float>((localBeat - minBeat) / totalBeats);
+        const float x = canvasPos.x + fraction * canvasSize.x;
+        drawList->AddLine(ImVec2(x, canvasPos.y), ImVec2(x, canvasPos.y + canvasSize.y),
+                           isBarStart ? IM_COL32(160, 160, 175, 210) : IM_COL32(75, 75, 85, 140), isBarStart ? 1.5f : 1.0f);
+        if (isBarStart) {
+            char label[16];
+            std::snprintf(label, sizeof(label), "%lld", static_cast<long long>(musicalPos.bar + 1));
+            drawList->AddText(ImVec2(x + 3.0f, canvasPos.y + 2.0f), IM_COL32(195, 195, 205, 230), label);
+        }
+    }
+}
+
+void drawEditorPlayhead(double minBeat, double totalBeats, double clipStartPositionBeats,
+                         std::optional<double> playheadSongBeats, ImDrawList* drawList, ImVec2 canvasPos,
+                         ImVec2 canvasSize) {
+    if (!playheadSongBeats.has_value() || totalBeats <= 0.0) {
+        return;
+    }
+    const double localBeat = *playheadSongBeats - clipStartPositionBeats;
+    if (localBeat < minBeat || localBeat > minBeat + totalBeats) {
+        return;
+    }
+    const float fraction = static_cast<float>((localBeat - minBeat) / totalBeats);
+    const float x = canvasPos.x + fraction * canvasSize.x;
+    drawList->AddLine(ImVec2(x, canvasPos.y), ImVec2(x, canvasPos.y + canvasSize.y), IM_COL32(220, 60, 60, 255), 2.0f);
+}
 }
 
 bool WaveformView::drawEditable(const AudioSampleBuffer* buffer, double sourceDurationSeconds, double bpm,
-                                 std::vector<EditableWarpMarker>& markers) {
+                                 std::vector<EditableWarpMarker>& markers,
+                                 const daw::core::tempo::TimeSignatureMap& timeSignatureMap,
+                                 double clipStartPositionBeats, std::optional<double> playheadSongBeats) {
     const ImVec2 canvasPos = ImGui::GetCursorScreenPos();
     ImVec2 canvasSize = ImGui::GetContentRegionAvail();
     canvasSize.y = kCanvasHeight;
@@ -106,6 +158,8 @@ bool WaveformView::drawEditable(const AudioSampleBuffer* buffer, double sourceDu
     const auto pixelWidth = static_cast<int>(canvasSize.x);
     drawColumns(computeWarpedWaveformColumns(*buffer, sortedMarkers, minBeat, totalBeats, pixelWidth), drawList,
                 canvasPos, canvasSize, IM_COL32(120, 220, 150, 255));
+
+    drawBarBeatGrid(timeSignatureMap, clipStartPositionBeats, minBeat, totalBeats, drawList, canvasPos, canvasSize);
 
     ImGui::SetCursorScreenPos(canvasPos);
     ImGui::SetNextItemAllowOverlap();
@@ -153,6 +207,8 @@ bool WaveformView::drawEditable(const AudioSampleBuffer* buffer, double sourceDu
             changed = true;
         }
     }
+
+    drawEditorPlayhead(minBeat, totalBeats, clipStartPositionBeats, playheadSongBeats, drawList, canvasPos, canvasSize);
 
     ImGui::SetCursorScreenPos(ImVec2(canvasPos.x, canvasPos.y + canvasSize.y));
     return changed;

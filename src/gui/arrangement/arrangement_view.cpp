@@ -240,7 +240,7 @@ void ArrangementView::draw(std::vector<ArrangementTrack>& tracks, PlaybackEngine
     drawPanelResizeSplitter("arrangement_body_splitter", arrangementBodyHeight_, kMinArrangementBodyHeight,
                              kMaxArrangementBodyHeight);
     if (selection_.has_value()) {
-        drawSelectedClipEditor(tracks, tempoMap);
+        drawSelectedClipEditor(tracks, engine, tempoMap);
         drawPanelResizeSplitter("clip_editor_splitter", clipEditorHeight_, kMinClipEditorHeight, kMaxClipEditorHeight);
     }
     ImGui::TextUnformatted("Mixer");
@@ -1258,7 +1258,8 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
     }
 }
 
-void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& tracks, const TempoMap& tempoMap) {
+void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& tracks,
+                                              daw::gui::backend::PlaybackEngine& engine, const TempoMap& tempoMap) {
     if (selection_->trackIndex >= tracks.size()) {
         selection_.reset();
         return;
@@ -1309,7 +1310,7 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
 
         constexpr float kRightPanelWidth = 220.0f;
         ImGui::BeginChild("piano_roll_panel", ImVec2(-kRightPanelWidth, 0));
-        pianoRollView_.draw(clip);
+        pianoRollView_.draw(clip, timeSignatureMap_);
         ImGui::EndChild();
 
         ImGui::SameLine();
@@ -1409,8 +1410,14 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
         ImGui::TextUnformatted(
             "Forma d'onda sorgente: clicca per aggiungere un marker di warp, trascina per spostarlo, click destro "
             "per rimuoverlo.");
+        const std::optional<double> playheadSongBeats =
+            engine.isLoaded() ? std::optional<double>(tempoMap.secondsToBeat(
+                                     static_cast<double>(engine.playheadFrames()) / engine.sampleRate()))
+                               : std::nullopt;
+        const double clipStartPositionBeats = tempoMap.secondsToBeat(clip.startPositionSeconds);
         const bool markersChanged = waveformView_.drawEditable(
-            clip.source.get(), sourceDurationSecondsActual, tempoMap.point(0).bpm, selectedClipWarpMarkers_);
+            clip.source.get(), sourceDurationSecondsActual, tempoMap.point(0).bpm, selectedClipWarpMarkers_,
+            timeSignatureMap_, clipStartPositionBeats, playheadSongBeats);
         audioClipChanged |= markersChanged;
 
         if (markersChanged) {

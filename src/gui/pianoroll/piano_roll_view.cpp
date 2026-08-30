@@ -1,7 +1,6 @@
 #include "gui/pianoroll/piano_roll_view.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <vector>
 
 #include <imgui.h>
@@ -23,7 +22,7 @@ bool isBlackKey(std::uint8_t pitch) noexcept {
 
 PianoRollView::PianoRollView(PianoRollGridSettings settings) : settings_(settings) {}
 
-void PianoRollView::draw(MidiClip& clip) {
+void PianoRollView::draw(MidiClip& clip, const daw::core::tempo::TimeSignatureMap& timeSignatureMap) {
 
     if (selectedIndex_.has_value() && *selectedIndex_ >= clip.notes.size()) {
         selectedIndex_.reset();
@@ -49,11 +48,35 @@ void PianoRollView::draw(MidiClip& clip) {
     }
 
     if (settings_.gridResolutionBeats > 0.0) {
-        for (double beat = 0.0; beat <= settings_.visibleBeats + 1e-9; beat += settings_.gridResolutionBeats) {
-            const float x = beatToX(beat, canvasPos.x, canvasSize.x, settings_);
-            const bool barLine = std::fmod(beat, 4.0) < 1e-6;
-            drawList->AddLine(ImVec2(x, canvasPos.y), ImVec2(x, canvasPos.y + canvasSize.y),
-                               barLine ? IM_COL32(90, 90, 100, 200) : IM_COL32(50, 50, 56, 160));
+        // Walk bar-by-bar (per the project's actual time signature at each point, which may change
+        // and may not even be 4/4) rather than assuming a fixed 4 beats/bar, so grid lines land on
+        // real downbeats instead of an arbitrary count.
+        constexpr std::int64_t kMaxGridBars = 4000;
+        const double clipStartBeats = std::max(clip.startPositionBeats, 0.0);
+        const auto startPos = timeSignatureMap.beatToMusicalPosition(clipStartBeats);
+        std::int64_t bar = startPos.bar;
+        for (std::int64_t i = 0; i < kMaxGridBars; ++i, ++bar) {
+            const double barStartGlobalBeat = timeSignatureMap.musicalPositionToBeat({bar, 0, 0});
+            const double barLocalBeat = barStartGlobalBeat - clip.startPositionBeats;
+            if (barLocalBeat > settings_.visibleBeats + 1e-9) {
+                break;
+            }
+
+            if (barLocalBeat >= -1e-9) {
+                const float x = beatToX(barLocalBeat, canvasPos.x, canvasSize.x, settings_);
+                drawList->AddLine(ImVec2(x, canvasPos.y), ImVec2(x, canvasPos.y + canvasSize.y), IM_COL32(90, 90, 100, 200));
+            }
+
+            const double nextBarStartGlobalBeat = timeSignatureMap.musicalPositionToBeat({bar + 1, 0, 0});
+            const double beatsInThisBar = nextBarStartGlobalBeat - barStartGlobalBeat;
+            for (double b = settings_.gridResolutionBeats; b < beatsInThisBar - 1e-9; b += settings_.gridResolutionBeats) {
+                const double localBeat = barLocalBeat + b;
+                if (localBeat < -1e-9 || localBeat > settings_.visibleBeats + 1e-9) {
+                    continue;
+                }
+                const float x = beatToX(localBeat, canvasPos.x, canvasSize.x, settings_);
+                drawList->AddLine(ImVec2(x, canvasPos.y), ImVec2(x, canvasPos.y + canvasSize.y), IM_COL32(50, 50, 56, 160));
+            }
         }
     }
     for (int row = 0; row <= numRows; ++row) {
