@@ -5,12 +5,14 @@
 #include <fstream>
 #include <vector>
 
+#include "infrastructure/filesystem/utf8_path.hpp"
+
 namespace daw::infrastructure::filesystem {
 
 using daw::core::clip::AudioSampleBuffer;
 
 bool loadWavFile(const std::string& path, AudioSampleBuffer& outBuffer, std::string& error) {
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(toNativePath(path), std::ios::binary);
     if (!file) {
         error = "cannot open file";
         return false;

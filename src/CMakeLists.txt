@@ -142,6 +142,7 @@ target_link_libraries(daw_infrastructure_audio_io
 
 add_library(daw_infrastructure_filesystem STATIC
   infrastructure/filesystem/wav_file.cpp
+  infrastructure/filesystem/utf8_path.cpp
 )
 target_include_directories(daw_infrastructure_filesystem PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(daw_infrastructure_filesystem PUBLIC daw_core_clip PRIVATE daw_warnings)
@@ -198,6 +199,15 @@ add_library(daw_gui_waveform_columns STATIC
 target_include_directories(daw_gui_waveform_columns PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(daw_gui_waveform_columns PRIVATE daw_warnings)
 
+add_library(daw_gui_project_file STATIC
+  gui/project/project_file.cpp
+)
+target_include_directories(daw_gui_project_file PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(daw_gui_project_file
+  PUBLIC daw_core_clip daw_core_midi daw_core_project daw_core_tempo
+  PRIVATE daw_infrastructure_filesystem nlohmann_json::nlohmann_json daw_warnings
+)
+
 add_executable(daw_gui
   gui/pianoroll/piano_roll_view.cpp
   gui/mixer/mixer_view.cpp
@@ -214,6 +224,7 @@ target_link_libraries(daw_gui PRIVATE
   daw_core_midi
   daw_gui_pianoroll_grid
   daw_gui_waveform_columns
+  daw_gui_project_file
   daw_infrastructure_audio_io
   daw_infrastructure_filesystem
   daw_dsp_clip

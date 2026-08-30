@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <filesystem>
+#include <limits>
 #include <memory>
 #include <span>
 #include <utility>
@@ -22,6 +22,7 @@
 #include "gui/common/synthetic_tone.hpp"
 #include "gui/common/win32_file_dialog.hpp"
 #include "gui/mixer/mixer_view.hpp"
+#include "gui/project/project_file.hpp"
 #include "gui/waveform_editor/waveform_columns.hpp"
 #include "infrastructure/filesystem/wav_file.hpp"
 
@@ -49,6 +50,11 @@ constexpr float kRulerHeight = 24.0f;
 constexpr float kLoopStripHeight = 14.0f;
 constexpr float kTrackLaneHeight = 64.0f;
 constexpr float kClipMargin = 3.0f;
+constexpr float kPanelSplitterHeight = 6.0f;
+constexpr float kMinArrangementBodyHeight = 120.0f;
+constexpr float kMaxArrangementBodyHeight = 900.0f;
+constexpr float kMinClipEditorHeight = 120.0f;
+constexpr float kMaxClipEditorHeight = 800.0f;
 constexpr double kDefaultToneFrequencyHz = 440.0;
 constexpr float kDefaultToneDurationSeconds = 2.0f;
 constexpr double kMinTimelineSeconds = 30.0;
@@ -151,13 +157,29 @@ void drawMiniWaveform(ImDrawList* drawList, const AudioClip& clip, ImVec2 clipMi
     }
 }
 
+// std::filesystem::path's narrow-string conversions go through the CRT's ANSI codepage on MSVC,
+// not UTF-8: round-tripping a UTF-8 path (as returned by the Win32 file dialogs in
+// gui/common/win32_file_dialog.cpp) through path::string() corrupts any non-ASCII byte, and the
+// corrupted label can later make nlohmann::json::dump() throw when the project is saved. Deriving
+// the filename stem with plain string operations on the UTF-8 bytes sidesteps that conversion.
+std::string utf8PathStem(const std::string& utf8Path) {
+    std::size_t start = utf8Path.find_last_of("/\\");
+    start = (start == std::string::npos) ? 0 : start + 1;
+    std::size_t end = utf8Path.find_last_of('.');
+    if (end == std::string::npos || end < start) {
+        end = utf8Path.size();
+    }
+    return utf8Path.substr(start, end - start);
+}
+
 ArrangementClip makeClipFromFile(const std::string& path, double startPositionSeconds) {
     ArrangementClip result;
     auto buffer = std::make_shared<AudioSampleBuffer>();
     std::string loadError;
     if (daw::infrastructure::filesystem::loadWavFile(path, *buffer, loadError)) {
         result.clip.source = buffer;
-        result.label = std::filesystem::path(path).stem().string();
+        result.label = utf8PathStem(path);
+        result.sourcePath = path;
     } else {
         result.label = "Errore: " + loadError;
     }
@@ -179,15 +201,47 @@ ArrangementClip makeToneClip(double startPositionSeconds) {
 
 ArrangementView::ArrangementView() = default;
 
+void ArrangementView::drawPanelResizeSplitter(const char* id, float& height, float minHeight, float maxHeight) {
+    ImGui::PushID(id);
+    const ImVec2 cursor = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+
+    ImGui::InvisibleButton("splitter", ImVec2(width, kPanelSplitterHeight));
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+    }
+    if (ImGui::IsItemActivated()) {
+        panelResize_ = PanelResizeState{id, height};
+    }
+    const bool isDraggingThis = panelResize_.has_value() && panelResize_->panelId == id;
+    if (isDraggingThis && ImGui::IsItemActive()) {
+        const float deltaY = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).y;
+        height = std::clamp(panelResize_->heightAtDragBegin + deltaY, minHeight, maxHeight);
+    }
+    if (ImGui::IsItemDeactivated()) {
+        ImGui::ResetMouseDragDelta(ImGuiMouseButton_Left);
+        panelResize_.reset();
+    }
+
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    const bool highlighted = ImGui::IsItemHovered() || isDraggingThis;
+    const float midY = cursor.y + kPanelSplitterHeight * 0.5f;
+    drawList->AddLine(ImVec2(cursor.x, midY), ImVec2(cursor.x + width, midY),
+                       highlighted ? IM_COL32(220, 220, 230, 255) : IM_COL32(90, 90, 100, 255), highlighted ? 2.0f : 1.0f);
+    ImGui::PopID();
+}
+
 void ArrangementView::draw(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine, TempoMap& tempoMap) {
     ensureEngineLoaded(engine, tempoMap);
+    drawProjectControls(tracks, engine, tempoMap);
     drawToolbar(tracks, engine, tempoMap);
     ImGui::Separator();
     drawTimeline(tracks, engine, tempoMap);
-    ImGui::Separator();
+    drawPanelResizeSplitter("arrangement_body_splitter", arrangementBodyHeight_, kMinArrangementBodyHeight,
+                             kMaxArrangementBodyHeight);
     if (selection_.has_value()) {
         drawSelectedClipEditor(tracks, tempoMap);
-        ImGui::Separator();
+        drawPanelResizeSplitter("clip_editor_splitter", clipEditorHeight_, kMinClipEditorHeight, kMaxClipEditorHeight);
     }
     ImGui::TextUnformatted("Mixer");
     ImGui::BeginChild("arrangement_mixer", ImVec2(0, 0));
@@ -195,6 +249,144 @@ void ArrangementView::draw(std::vector<ArrangementTrack>& tracks, PlaybackEngine
     mixerView.draw(engine);
     ImGui::EndChild();
     syncDirtyTracks(tracks, engine);
+}
+
+void ArrangementView::resetEngineForCurrentTracks(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine,
+                                                   const TempoMap& tempoMap) {
+    // PlaybackEngine::loadProject() tears down and rebuilds AudioEngine/Mixer/device wholesale
+    // (not just graph connections), which is exactly what's needed here: it applies the new
+    // TempoMap/TimeSignatureMap (they're only ever picked up when the engine is (re)built, not
+    // through any incremental path), it discards every mixer channel/node/rendered clip buffer
+    // from whatever was loaded before instead of leaking them, and it resets the graph's fixed
+    // node budget. Loading with an empty track list mirrors ensureEngineLoaded()'s initial call.
+    const Project empty{.name = "Arrangement", .tracks = {}};
+    if (!engine.loadProject(empty, tempoMap, timeSignatureMap_)) {
+        statusMessage_ = "Errore: " + engine.lastError();
+    }
+    engine.setLoopEnabled(loopEnabled_);
+    engine.setLoopRegion(loopStartSeconds_, loopEndSeconds_);
+
+    for (ArrangementTrack& track : tracks) {
+        track.wiredChannel.reset();
+        track.dirty = true;
+        for (ArrangementClip& clip : track.clips) {
+            clip.wiredNode.reset();
+        }
+        for (ArrangementMidiClip& clip : track.midiClips) {
+            clip.wiredNode.reset();
+        }
+    }
+}
+
+void ArrangementView::resetTransientViewState() {
+    selection_.reset();
+    selectedClips_.clear();
+    selectedTracks_.clear();
+    drag_.reset();
+    loopDrag_.reset();
+    marqueeSelection_.reset();
+    lastSyncedSelection_.reset();
+    selectedClipWarpMarkers_.clear();
+    clipClipboard_.clear();
+    trackClipboard_.clear();
+}
+
+void ArrangementView::newProject(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine, TempoMap& tempoMap) {
+    tracks.clear();
+    tempoMap = TempoMap{};
+    timeSignatureMap_ = daw::core::tempo::TimeSignatureMap{};
+    loopEnabled_ = false;
+    loopStartSeconds_ = 0.0;
+    loopEndSeconds_ = 0.0;
+    swingPercent_ = 50.0f;
+    resetTransientViewState();
+    currentProjectPath_.clear();
+
+    resetEngineForCurrentTracks(tracks, engine, tempoMap);
+    statusMessage_ = "Nuovo progetto.";
+}
+
+void ArrangementView::openProject(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine, TempoMap& tempoMap) {
+    const std::string path = daw::gui::common::openProjectFileDialog();
+    if (path.empty()) {
+        return;
+    }
+
+    daw::gui::project::ProjectData data;
+    const auto result = daw::gui::project::loadProjectFile(path, data);
+    if (!result.success) {
+        statusMessage_ = "Errore apertura progetto: " + result.errorMessage;
+        return;
+    }
+
+    tracks = std::move(data.tracks);
+    tempoMap = data.tempoMap;
+    timeSignatureMap_ = data.timeSignatureMap;
+    loopEnabled_ = data.loopEnabled;
+    loopStartSeconds_ = data.loopStartSeconds;
+    loopEndSeconds_ = data.loopEndSeconds;
+    swingPercent_ = data.swingPercent;
+    resetTransientViewState();
+    currentProjectPath_ = path;
+
+    resetEngineForCurrentTracks(tracks, engine, tempoMap);
+
+    statusMessage_ = "Progetto aperto: " + path;
+    if (!result.warnings.empty()) {
+        statusMessage_ += " -- " + std::to_string(result.warnings.size()) + " avviso/i (" + result.warnings.front() +
+                           (result.warnings.size() > 1 ? "; ..." : "") + ")";
+    }
+}
+
+void ArrangementView::saveProject(const std::vector<ArrangementTrack>& tracks, const TempoMap& tempoMap) {
+    if (currentProjectPath_.empty()) {
+        saveProjectAs(tracks, tempoMap);
+        return;
+    }
+
+    daw::gui::project::ProjectData data;
+    data.name = utf8PathStem(currentProjectPath_);
+    data.tracks = tracks;
+    data.tempoMap = tempoMap;
+    data.timeSignatureMap = timeSignatureMap_;
+    data.loopEnabled = loopEnabled_;
+    data.loopStartSeconds = loopStartSeconds_;
+    data.loopEndSeconds = loopEndSeconds_;
+    data.swingPercent = swingPercent_;
+
+    const auto result = daw::gui::project::saveProjectFile(currentProjectPath_, data);
+    statusMessage_ =
+        result.success ? ("Progetto salvato: " + currentProjectPath_) : ("Errore salvataggio: " + result.errorMessage);
+}
+
+void ArrangementView::saveProjectAs(const std::vector<ArrangementTrack>& tracks, const TempoMap& tempoMap) {
+    const std::string path = daw::gui::common::saveProjectFileDialog();
+    if (path.empty()) {
+        return;
+    }
+    currentProjectPath_ = path;
+    saveProject(tracks, tempoMap);
+}
+
+void ArrangementView::drawProjectControls(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine,
+                                           TempoMap& tempoMap) {
+    if (ImGui::Button("Nuovo")) {
+        newProject(tracks, engine, tempoMap);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Apri...")) {
+        openProject(tracks, engine, tempoMap);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Salva")) {
+        saveProject(tracks, tempoMap);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Salva con nome...")) {
+        saveProjectAs(tracks, tempoMap);
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", currentProjectPath_.empty() ? "(non salvato)" : currentProjectPath_.c_str());
 }
 
 void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine, TempoMap& tempoMap) {
@@ -287,7 +479,9 @@ void ArrangementView::drawToolbar(std::vector<ArrangementTrack>& tracks, Playbac
     }
 
     ImGui::TextWrapped("%s", statusMessage_.c_str());
-    ImGui::TextDisabled("Seleziona una clip e usa Ctrl+C / Ctrl+V per copiarla e incollarla alla posizione della playhead.");
+    ImGui::TextDisabled(
+        "Ctrl+click su una clip per selezionarne piu' di una, o spunta le caselle delle tracce; Ctrl+C / Ctrl+V "
+        "copia e incolla alla posizione della playhead.");
     ImGui::TextDisabled(
         "Trascina sulla barra sopra il righello per definire la regione di loop; trascina i bordi per "
         "ridimensionarla, il centro per spostarla, click destro per cancellarla.");
@@ -297,7 +491,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                                     const TempoMap& tempoMap) {
     const float bodyHeight =
         kTrackLaneHeight * static_cast<float>(std::max<std::size_t>(tracks.size(), 1)) + kRulerHeight + kLoopStripHeight;
-    ImGui::BeginChild("arrangement_body", ImVec2(0, std::min(bodyHeight + 16.0f, 380.0f)), true);
+    ImGui::BeginChild("arrangement_body", ImVec2(0, arrangementBodyHeight_), true);
 
     ImGui::BeginChild("arrangement_headers", ImVec2(kHeaderWidth, bodyHeight), false);
     ImGui::Dummy(ImVec2(0, kRulerHeight + kLoopStripHeight));
@@ -307,6 +501,17 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         ArrangementTrack& track = tracks[t];
         ImGui::PushID(static_cast<int>(t));
         ImGui::BeginChild("header", ImVec2(0, kTrackLaneHeight), false);
+
+        bool isTrackSelected = std::find(selectedTracks_.begin(), selectedTracks_.end(), t) != selectedTracks_.end();
+        if (ImGui::Checkbox("##select_track", &isTrackSelected)) {
+            if (isTrackSelected) {
+                selectedTracks_.push_back(t);
+            } else {
+                selectedTracks_.erase(std::remove(selectedTracks_.begin(), selectedTracks_.end(), t),
+                                       selectedTracks_.end());
+            }
+        }
+        ImGui::SameLine();
 
         char nameBuffer[128];
         std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", track.name.c_str());
@@ -474,7 +679,7 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
     ImGui::InvisibleButton("ruler", ImVec2(contentWidth, kRulerHeight));
     if (ImGui::IsItemActive() && engine.isLoaded()) {
         const float localX = ImGui::GetIO().MousePos.x - originScreen.x;
-        engine.seek(std::max(0.0, static_cast<double>(localX) / pixelsPerSecond_));
+        engine.seek(snapSeconds(std::max(0.0, static_cast<double>(localX) / pixelsPerSecond_)));
     }
     drawList->AddRectFilled(ImVec2(originScreen.x, rulerTopY), ImVec2(originScreen.x + contentWidth, rulerTopY + kRulerHeight),
                              IM_COL32(50, 50, 55, 255));
@@ -519,12 +724,76 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         ImGui::SetNextItemAllowOverlap();
         ImGui::InvisibleButton("lane", ImVec2(contentWidth, kTrackLaneHeight));
         const bool laneDoubleClicked = ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-        const bool laneClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
         drawList->AddRectFilled(laneOrigin, ImVec2(laneOrigin.x + contentWidth, laneOrigin.y + kTrackLaneHeight),
                                  (t % 2 == 0) ? IM_COL32(38, 38, 42, 255) : IM_COL32(33, 33, 37, 255));
 
-        if (laneClicked) {
-            selection_.reset();
+        if (ImGui::IsItemActivated()) {
+            MarqueeSelectionState state;
+            const ImVec2 mousePos = ImGui::GetIO().MousePos;
+            state.anchorScreenX = mousePos.x;
+            state.anchorScreenY = mousePos.y;
+            state.additive = ImGui::GetIO().KeyCtrl;
+            state.baseSelection = state.additive ? selectedClips_ : std::vector<Selection>{};
+            if (!state.additive) {
+                selection_.reset();
+                selectedClips_.clear();
+                selectedTracks_.clear();
+            }
+            marqueeSelection_ = state;
+        }
+        if (marqueeSelection_.has_value() && ImGui::IsItemActive()) {
+            const ImVec2 mousePos = ImGui::GetIO().MousePos;
+            const float minScreenX = std::min(marqueeSelection_->anchorScreenX, mousePos.x);
+            const float maxScreenX = std::max(marqueeSelection_->anchorScreenX, mousePos.x);
+            const float minScreenY = std::min(marqueeSelection_->anchorScreenY, mousePos.y);
+            const float maxScreenY = std::max(marqueeSelection_->anchorScreenY, mousePos.y);
+
+            std::vector<Selection> hits;
+            for (std::size_t ot = 0; ot < tracks.size(); ++ot) {
+                const float otherLaneTop = rulerTopY + kRulerHeight + static_cast<float>(ot) * kTrackLaneHeight;
+                const float otherLaneBottom = otherLaneTop + kTrackLaneHeight;
+                if (otherLaneBottom < minScreenY || otherLaneTop > maxScreenY) {
+                    continue;
+                }
+                const ArrangementTrack& otherTrack = tracks[ot];
+                if (otherTrack.kind == TrackKind::Audio) {
+                    for (std::size_t oc = 0; oc < otherTrack.clips.size(); ++oc) {
+                        const AudioClip& oclip = otherTrack.clips[oc].clip;
+                        const double oduration = clipDurationSeconds(oclip);
+                        const float oclipX =
+                            originScreen.x + static_cast<float>(oclip.startPositionSeconds) * pixelsPerSecond_;
+                        const float oclipWidth = static_cast<float>(std::max(4.0, oduration * pixelsPerSecond_));
+                        if (oclipX + oclipWidth < minScreenX || oclipX > maxScreenX) {
+                            continue;
+                        }
+                        hits.push_back(Selection{ot, oc});
+                    }
+                } else {
+                    for (std::size_t oc = 0; oc < otherTrack.midiClips.size(); ++oc) {
+                        const MidiClip& oclip = otherTrack.midiClips[oc].clip;
+                        const double ostart = tempoMap.beatToSeconds(oclip.startPositionBeats);
+                        const double olengthBeats = midiClipDurationBeats(oclip);
+                        const double oend = tempoMap.beatToSeconds(oclip.startPositionBeats + olengthBeats);
+                        const float oclipX = originScreen.x + static_cast<float>(ostart) * pixelsPerSecond_;
+                        const float oclipWidth = static_cast<float>(std::max(4.0, (oend - ostart) * pixelsPerSecond_));
+                        if (oclipX + oclipWidth < minScreenX || oclipX > maxScreenX) {
+                            continue;
+                        }
+                        hits.push_back(Selection{ot, oc});
+                    }
+                }
+            }
+
+            selectedClips_ = marqueeSelection_->baseSelection;
+            for (const Selection& hit : hits) {
+                if (std::find(selectedClips_.begin(), selectedClips_.end(), hit) == selectedClips_.end()) {
+                    selectedClips_.push_back(hit);
+                }
+            }
+            selection_ = selectedClips_.empty() ? std::optional<Selection>{} : selectedClips_.back();
+        }
+        if (ImGui::IsItemDeactivated()) {
+            marqueeSelection_.reset();
         }
 
         if (laneDoubleClicked) {
@@ -572,7 +841,20 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     state.sourceOffsetAtDragBeginSeconds = clip.sourceOffsetSeconds;
                     state.lengthAtDragBeginSeconds = duration;
                     drag_ = state;
-                    selection_ = Selection{t, c};
+
+                    const Selection clicked{t, c};
+                    if (ImGui::GetIO().KeyCtrl) {
+                        const auto it = std::find(selectedClips_.begin(), selectedClips_.end(), clicked);
+                        if (it != selectedClips_.end()) {
+                            selectedClips_.erase(it);
+                        } else {
+                            selectedClips_.push_back(clicked);
+                        }
+                    } else {
+                        selectedClips_ = {clicked};
+                    }
+                    selectedTracks_.clear();
+                    selection_ = clicked;
                 };
                 const auto isDraggingThisClipAs = [&](DragState::Mode mode) {
                     return drag_.has_value() && drag_->trackIndex == t && drag_->clipIndex == c && drag_->mode == mode;
@@ -654,7 +936,8 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                 }
 
                 const bool isBeingDragged = drag_.has_value() && drag_->trackIndex == t && drag_->clipIndex == c;
-                const bool isSelected = selection_.has_value() && selection_->trackIndex == t && selection_->clipIndex == c;
+                const bool isSelected =
+                    std::find(selectedClips_.begin(), selectedClips_.end(), Selection{t, c}) != selectedClips_.end();
                 drawList->AddRectFilled(clipMin, clipMax,
                                          isBeingDragged ? IM_COL32(120, 150, 210, 230) : IM_COL32(90, 110, 170, 220), 3.0f);
                 drawList->PushClipRect(clipMin, clipMax, true);
@@ -692,7 +975,20 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                     state.startPositionAtDragBeginSeconds = startSeconds;
                     state.lengthAtDragBeginBeats = lengthBeats;
                     drag_ = state;
-                    selection_ = Selection{t, c};
+
+                    const Selection clicked{t, c};
+                    if (ImGui::GetIO().KeyCtrl) {
+                        const auto it = std::find(selectedClips_.begin(), selectedClips_.end(), clicked);
+                        if (it != selectedClips_.end()) {
+                            selectedClips_.erase(it);
+                        } else {
+                            selectedClips_.push_back(clicked);
+                        }
+                    } else {
+                        selectedClips_ = {clicked};
+                    }
+                    selectedTracks_.clear();
+                    selection_ = clicked;
                 };
                 const auto isDraggingThisClipAs = [&](DragState::Mode mode) {
                     return drag_.has_value() && drag_->trackIndex == t && drag_->clipIndex == c && drag_->mode == mode;
@@ -750,7 +1046,8 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
                 }
 
                 const bool isBeingDragged = drag_.has_value() && drag_->trackIndex == t && drag_->clipIndex == c;
-                const bool isSelected = selection_.has_value() && selection_->trackIndex == t && selection_->clipIndex == c;
+                const bool isSelected =
+                    std::find(selectedClips_.begin(), selectedClips_.end(), Selection{t, c}) != selectedClips_.end();
                 drawList->AddRectFilled(clipMin, clipMax,
                                          isBeingDragged ? IM_COL32(140, 200, 130, 230) : IM_COL32(100, 170, 90, 220), 3.0f);
                 drawList->AddRect(clipMin, clipMax, isSelected ? IM_COL32(255, 220, 90, 255) : IM_COL32(170, 220, 160, 255),
@@ -765,6 +1062,16 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         ImGui::PopID();
     }
 
+    if (marqueeSelection_.has_value()) {
+        const ImVec2 mousePos = ImGui::GetIO().MousePos;
+        const ImVec2 rectMin(std::min(marqueeSelection_->anchorScreenX, mousePos.x),
+                              std::min(marqueeSelection_->anchorScreenY, mousePos.y));
+        const ImVec2 rectMax(std::max(marqueeSelection_->anchorScreenX, mousePos.x),
+                              std::max(marqueeSelection_->anchorScreenY, mousePos.y));
+        drawList->AddRectFilled(rectMin, rectMax, IM_COL32(120, 170, 255, 60));
+        drawList->AddRect(rectMin, rectMax, IM_COL32(160, 200, 255, 200));
+    }
+
     if (loopEnabled_ && loopEndSeconds_ > loopStartSeconds_) {
         const float regionX0 = originScreen.x + static_cast<float>(loopStartSeconds_) * pixelsPerSecond_;
         const float regionX1 = originScreen.x + static_cast<float>(loopEndSeconds_) * pixelsPerSecond_;
@@ -774,26 +1081,88 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
 
     if (!ImGui::GetIO().WantTextInput) {
         const bool ctrl = ImGui::GetIO().KeyCtrl;
-        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_C, false) && selection_.has_value() &&
-            selection_->trackIndex < tracks.size()) {
-            const ArrangementTrack& sourceTrack = tracks[selection_->trackIndex];
-            const bool isMidi = sourceTrack.kind == TrackKind::Midi;
-            const std::size_t clipCount = isMidi ? sourceTrack.midiClips.size() : sourceTrack.clips.size();
-            if (selection_->clipIndex < clipCount) {
-                ClipboardEntry entry;
-                entry.isMidi = isMidi;
-                entry.sourceTrackIndex = selection_->trackIndex;
-                if (isMidi) {
-                    entry.midiClip = sourceTrack.midiClips[selection_->clipIndex];
-                } else {
-                    entry.audioClip = sourceTrack.clips[selection_->clipIndex];
+        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_C, false)) {
+            if (!selectedTracks_.empty()) {
+                trackClipboard_.clear();
+                clipClipboard_.clear();
+                for (const std::size_t idx : selectedTracks_) {
+                    if (idx >= tracks.size()) {
+                        continue;
+                    }
+                    ArrangementTrack copy = tracks[idx];
+                    copy.wiredChannel.reset();
+                    for (auto& clip : copy.clips) {
+                        clip.wiredNode.reset();
+                    }
+                    for (auto& clip : copy.midiClips) {
+                        clip.wiredNode.reset();
+                    }
+                    trackClipboard_.push_back(std::move(copy));
                 }
-                clipboard_ = std::move(entry);
-                statusMessage_ = "Clip copiata (Ctrl+V per incollarla alla posizione della playhead).";
+                if (!trackClipboard_.empty()) {
+                    statusMessage_ = std::to_string(trackClipboard_.size()) +
+                                      " traccia/e copiata/e (Ctrl+V per incollarle).";
+                }
+            } else if (!selectedClips_.empty()) {
+                trackClipboard_.clear();
+                clipClipboard_.clear();
+                double earliestSeconds = std::numeric_limits<double>::max();
+                double earliestBeats = std::numeric_limits<double>::max();
+                for (const auto& sel : selectedClips_) {
+                    if (sel.trackIndex >= tracks.size()) {
+                        continue;
+                    }
+                    const ArrangementTrack& sourceTrack = tracks[sel.trackIndex];
+                    if (sourceTrack.kind == TrackKind::Midi) {
+                        if (sel.clipIndex < sourceTrack.midiClips.size()) {
+                            earliestBeats = std::min(earliestBeats,
+                                                      sourceTrack.midiClips[sel.clipIndex].clip.startPositionBeats);
+                        }
+                    } else {
+                        if (sel.clipIndex < sourceTrack.clips.size()) {
+                            earliestSeconds = std::min(
+                                earliestSeconds, sourceTrack.clips[sel.clipIndex].clip.startPositionSeconds);
+                        }
+                    }
+                }
+                for (const auto& sel : selectedClips_) {
+                    if (sel.trackIndex >= tracks.size()) {
+                        continue;
+                    }
+                    const ArrangementTrack& sourceTrack = tracks[sel.trackIndex];
+                    ClipboardEntry entry;
+                    entry.sourceTrackIndex = sel.trackIndex;
+                    if (sourceTrack.kind == TrackKind::Midi) {
+                        if (sel.clipIndex >= sourceTrack.midiClips.size()) {
+                            continue;
+                        }
+                        entry.isMidi = true;
+                        entry.midiClip = sourceTrack.midiClips[sel.clipIndex];
+                        entry.midiClip.wiredNode.reset();
+                        entry.relativeOffsetBeats = entry.midiClip.clip.startPositionBeats - earliestBeats;
+                    } else {
+                        if (sel.clipIndex >= sourceTrack.clips.size()) {
+                            continue;
+                        }
+                        entry.isMidi = false;
+                        entry.audioClip = sourceTrack.clips[sel.clipIndex];
+                        entry.audioClip.wiredNode.reset();
+                        entry.relativeOffsetSeconds = entry.audioClip.clip.startPositionSeconds - earliestSeconds;
+                    }
+                    clipClipboard_.push_back(std::move(entry));
+                }
+                if (!clipClipboard_.empty()) {
+                    statusMessage_ = std::to_string(clipClipboard_.size()) +
+                                      " clip copiata/e (Ctrl+V per incollarle alla posizione della playhead).";
+                }
             }
         }
-        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_V, false) && clipboard_.has_value()) {
+        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_V, false) &&
+            (!clipClipboard_.empty() || !trackClipboard_.empty())) {
             pasteClipboard(tracks, engine, tempoMap);
+        }
+        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) {
+            duplicateSelection(tracks, engine, tempoMap);
         }
     }
 
@@ -822,6 +1191,17 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         if (selection_.has_value() && selection_->trackIndex == audioClipToRemove->first) {
             selection_.reset();
         }
+        selectedClips_.erase(std::remove_if(selectedClips_.begin(), selectedClips_.end(),
+                                             [&](const Selection& s) {
+                                                 return s.trackIndex == audioClipToRemove->first &&
+                                                        s.clipIndex == audioClipToRemove->second;
+                                             }),
+                              selectedClips_.end());
+        for (auto& s : selectedClips_) {
+            if (s.trackIndex == audioClipToRemove->first && s.clipIndex > audioClipToRemove->second) {
+                --s.clipIndex;
+            }
+        }
     }
     if (midiClipToRemove.has_value()) {
         ArrangementTrack& track = tracks[midiClipToRemove->first];
@@ -836,6 +1216,17 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         if (selection_.has_value() && selection_->trackIndex == midiClipToRemove->first) {
             selection_.reset();
         }
+        selectedClips_.erase(std::remove_if(selectedClips_.begin(), selectedClips_.end(),
+                                             [&](const Selection& s) {
+                                                 return s.trackIndex == midiClipToRemove->first &&
+                                                        s.clipIndex == midiClipToRemove->second;
+                                             }),
+                              selectedClips_.end());
+        for (auto& s : selectedClips_) {
+            if (s.trackIndex == midiClipToRemove->first && s.clipIndex > midiClipToRemove->second) {
+                --s.clipIndex;
+            }
+        }
     }
     if (trackToRemove.has_value()) {
         ArrangementTrack& track = tracks[*trackToRemove];
@@ -848,6 +1239,21 @@ void ArrangementView::drawTimeline(std::vector<ArrangementTrack>& tracks, Playba
         tracks.erase(tracks.begin() + static_cast<std::ptrdiff_t>(*trackToRemove));
         if (selection_.has_value() && selection_->trackIndex == *trackToRemove) {
             selection_.reset();
+        }
+        selectedClips_.erase(std::remove_if(selectedClips_.begin(), selectedClips_.end(),
+                                             [&](const Selection& s) { return s.trackIndex == *trackToRemove; }),
+                              selectedClips_.end());
+        for (auto& s : selectedClips_) {
+            if (s.trackIndex > *trackToRemove) {
+                --s.trackIndex;
+            }
+        }
+        selectedTracks_.erase(std::remove(selectedTracks_.begin(), selectedTracks_.end(), *trackToRemove),
+                               selectedTracks_.end());
+        for (auto& idx : selectedTracks_) {
+            if (idx > *trackToRemove) {
+                --idx;
+            }
         }
     }
 }
@@ -868,7 +1274,7 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
     const bool selectionChanged = lastSyncedSelection_ != selection_;
     lastSyncedSelection_ = selection_;
 
-    ImGui::BeginChild("clip_editor", ImVec2(0, 320.0f), true);
+    ImGui::BeginChild("clip_editor", ImVec2(0, clipEditorHeight_), true);
     const bool closeRequested = ImGui::SmallButton("Chiudi");
     ImGui::SameLine();
 
@@ -916,6 +1322,7 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
     } else {
         AudioClip& clip = track.clips[selection_->clipIndex].clip;
         std::string& label = track.clips[selection_->clipIndex].label;
+        std::string& sourcePath = track.clips[selection_->clipIndex].sourcePath;
         if (selectionChanged) {
             selectedClipWarpMarkers_.clear();
             for (std::size_t i = 0; i < clip.warpMarkers.numMarkers(); ++i) {
@@ -937,7 +1344,8 @@ void ArrangementView::drawSelectedClipEditor(std::vector<ArrangementTrack>& trac
                 std::string loadError;
                 if (daw::infrastructure::filesystem::loadWavFile(path, *buffer, loadError)) {
                     clip.source = buffer;
-                    label = std::filesystem::path(path).stem().string();
+                    label = utf8PathStem(path);
+                    sourcePath = path;
                     audioClipChanged = true;
                 }
             }
@@ -1062,6 +1470,14 @@ void ArrangementView::syncDirtyTracks(std::vector<ArrangementTrack>& tracks, Pla
             for (ArrangementClip& clip : track.clips) {
                 if (clip.wiredNode.has_value()) {
                     engine.removeClipNode(*track.wiredChannel, *clip.wiredNode);
+                    clip.wiredNode.reset();
+                }
+                if (!clip.clip.source) {
+                    // A clip with no loaded audio (missing/renamed source file, or a generated
+                    // clip whose source isn't persisted) would build a 0-channel ClipPlayerNode.
+                    // GraphEngine::build() rejects a channel-count mismatch for the *entire*
+                    // graph, not just this node -- wiring it in would silence every other track.
+                    continue;
                 }
                 clip.wiredNode = engine.addAudioClipNode(*track.wiredChannel, clip.clip);
             }
@@ -1089,35 +1505,190 @@ void ArrangementView::syncDirtyTracks(std::vector<ArrangementTrack>& tracks, Pla
 
 void ArrangementView::pasteClipboard(std::vector<ArrangementTrack>& tracks, const PlaybackEngine& engine,
                                       const TempoMap& tempoMap) {
-    if (!clipboard_.has_value() || tracks.empty()) {
+    if (!trackClipboard_.empty()) {
+        selectedTracks_.clear();
+        selectedClips_.clear();
+        selection_.reset();
+        for (const ArrangementTrack& sourceTrack : trackClipboard_) {
+            ArrangementTrack copy = sourceTrack;
+            copy.wiredChannel.reset();
+            for (auto& clip : copy.clips) {
+                clip.wiredNode.reset();
+            }
+            for (auto& clip : copy.midiClips) {
+                clip.wiredNode.reset();
+            }
+            copy.dirty = true;
+            tracks.push_back(std::move(copy));
+            selectedTracks_.push_back(tracks.size() - 1);
+        }
+        statusMessage_ = std::to_string(trackClipboard_.size()) + " traccia/e incollata/e.";
         return;
     }
 
-    const std::size_t targetTrackIndex = clipboard_->sourceTrackIndex < tracks.size() ? clipboard_->sourceTrackIndex : 0;
-    ArrangementTrack& targetTrack = tracks[targetTrackIndex];
-    if ((targetTrack.kind == TrackKind::Midi) != clipboard_->isMidi) {
-        statusMessage_ = "Impossibile incollare: la traccia di origine non e' piu' dello stesso tipo (audio/MIDI).";
+    if (clipClipboard_.empty() || tracks.empty()) {
         return;
     }
 
     const double playheadSeconds =
         engine.isLoaded() ? static_cast<double>(engine.playheadFrames()) / engine.sampleRate() : 0.0;
+    const double playheadBeats = tempoMap.secondsToBeat(playheadSeconds);
 
-    if (clipboard_->isMidi) {
-        ArrangementMidiClip pasted = clipboard_->midiClip;
-        pasted.wiredNode.reset();
-        pasted.clip.startPositionBeats = tempoMap.secondsToBeat(playheadSeconds);
-        targetTrack.midiClips.push_back(std::move(pasted));
-        selection_ = Selection{targetTrackIndex, targetTrack.midiClips.size() - 1};
-    } else {
-        ArrangementClip pasted = clipboard_->audioClip;
-        pasted.wiredNode.reset();
-        pasted.clip.startPositionSeconds = playheadSeconds;
-        targetTrack.clips.push_back(std::move(pasted));
-        selection_ = Selection{targetTrackIndex, targetTrack.clips.size() - 1};
+    selectedClips_.clear();
+    std::size_t pastedCount = 0;
+    for (const ClipboardEntry& entry : clipClipboard_) {
+        const std::size_t targetTrackIndex = entry.sourceTrackIndex < tracks.size() ? entry.sourceTrackIndex : 0;
+        ArrangementTrack& targetTrack = tracks[targetTrackIndex];
+        if ((targetTrack.kind == TrackKind::Midi) != entry.isMidi) {
+            continue;
+        }
+
+        if (entry.isMidi) {
+            ArrangementMidiClip pasted = entry.midiClip;
+            pasted.wiredNode.reset();
+            pasted.clip.startPositionBeats = playheadBeats + entry.relativeOffsetBeats;
+            targetTrack.midiClips.push_back(std::move(pasted));
+            selectedClips_.push_back(Selection{targetTrackIndex, targetTrack.midiClips.size() - 1});
+        } else {
+            ArrangementClip pasted = entry.audioClip;
+            pasted.wiredNode.reset();
+            pasted.clip.startPositionSeconds = playheadSeconds + entry.relativeOffsetSeconds;
+            targetTrack.clips.push_back(std::move(pasted));
+            selectedClips_.push_back(Selection{targetTrackIndex, targetTrack.clips.size() - 1});
+        }
+        targetTrack.dirty = true;
+        ++pastedCount;
     }
-    targetTrack.dirty = true;
-    statusMessage_ = "Clip incollata.";
+
+    if (pastedCount == 0) {
+        statusMessage_ = "Impossibile incollare: la traccia di origine non e' piu' dello stesso tipo (audio/MIDI).";
+        return;
+    }
+    selection_ = selectedClips_.back();
+    statusMessage_ = std::to_string(pastedCount) + " clip incollata/e.";
+}
+
+void ArrangementView::duplicateSelection(std::vector<ArrangementTrack>& tracks, PlaybackEngine& engine,
+                                          const TempoMap& tempoMap) {
+    if (!selectedClips_.empty()) {
+        double earliestSeconds = std::numeric_limits<double>::max();
+        double latestEndSeconds = std::numeric_limits<double>::lowest();
+        double earliestBeats = std::numeric_limits<double>::max();
+        double latestEndBeats = std::numeric_limits<double>::lowest();
+
+        for (const auto& sel : selectedClips_) {
+            if (sel.trackIndex >= tracks.size()) {
+                continue;
+            }
+            const ArrangementTrack& track = tracks[sel.trackIndex];
+            if (track.kind == TrackKind::Midi) {
+                if (sel.clipIndex >= track.midiClips.size()) {
+                    continue;
+                }
+                const auto& clip = track.midiClips[sel.clipIndex].clip;
+                earliestBeats = std::min(earliestBeats, clip.startPositionBeats);
+                latestEndBeats = std::max(latestEndBeats, clip.startPositionBeats + midiClipDurationBeats(clip));
+            } else {
+                if (sel.clipIndex >= track.clips.size()) {
+                    continue;
+                }
+                const auto& clip = track.clips[sel.clipIndex].clip;
+                earliestSeconds = std::min(earliestSeconds, clip.startPositionSeconds);
+                latestEndSeconds = std::max(latestEndSeconds, clip.startPositionSeconds + clipDurationSeconds(clip));
+            }
+        }
+
+        const double offsetSeconds = latestEndSeconds > earliestSeconds ? (latestEndSeconds - earliestSeconds) : 0.0;
+        const double offsetBeats = latestEndBeats > earliestBeats ? (latestEndBeats - earliestBeats) : 0.0;
+
+        std::vector<Selection> newSelection;
+        for (const auto& sel : selectedClips_) {
+            if (sel.trackIndex >= tracks.size()) {
+                continue;
+            }
+            ArrangementTrack& track = tracks[sel.trackIndex];
+            if (track.kind == TrackKind::Midi) {
+                if (sel.clipIndex >= track.midiClips.size()) {
+                    continue;
+                }
+                ArrangementMidiClip copy = track.midiClips[sel.clipIndex];
+                copy.wiredNode.reset();
+                copy.clip.startPositionBeats += offsetBeats;
+                track.midiClips.push_back(std::move(copy));
+                newSelection.push_back(Selection{sel.trackIndex, track.midiClips.size() - 1});
+            } else {
+                if (sel.clipIndex >= track.clips.size()) {
+                    continue;
+                }
+                ArrangementClip copy = track.clips[sel.clipIndex];
+                copy.wiredNode.reset();
+                copy.clip.startPositionSeconds += offsetSeconds;
+                track.clips.push_back(std::move(copy));
+                newSelection.push_back(Selection{sel.trackIndex, track.clips.size() - 1});
+            }
+            track.dirty = true;
+        }
+
+        if (newSelection.empty()) {
+            return;
+        }
+        selectedClips_ = std::move(newSelection);
+        selection_ = selectedClips_.back();
+        statusMessage_ = std::to_string(selectedClips_.size()) + " clip duplicata/e.";
+        return;
+    }
+
+    if (loopEnabled_ && loopEndSeconds_ > loopStartSeconds_) {
+        const double loopLengthSeconds = loopEndSeconds_ - loopStartSeconds_;
+        const double loopStartBeats = tempoMap.secondsToBeat(loopStartSeconds_);
+        const double loopEndBeats = tempoMap.secondsToBeat(loopEndSeconds_);
+        const double loopLengthBeats = loopEndBeats - loopStartBeats;
+
+        std::size_t duplicatedCount = 0;
+        for (ArrangementTrack& track : tracks) {
+            bool trackChanged = false;
+
+            const std::size_t originalClipCount = track.clips.size();
+            for (std::size_t c = 0; c < originalClipCount; ++c) {
+                const double startSeconds = track.clips[c].clip.startPositionSeconds;
+                if (startSeconds < loopStartSeconds_ || startSeconds >= loopEndSeconds_) {
+                    continue;
+                }
+                ArrangementClip copy = track.clips[c];
+                copy.wiredNode.reset();
+                copy.clip.startPositionSeconds += loopLengthSeconds;
+                track.clips.push_back(std::move(copy));
+                trackChanged = true;
+                ++duplicatedCount;
+            }
+
+            const std::size_t originalMidiCount = track.midiClips.size();
+            for (std::size_t c = 0; c < originalMidiCount; ++c) {
+                const double startBeats = track.midiClips[c].clip.startPositionBeats;
+                if (startBeats < loopStartBeats || startBeats >= loopEndBeats) {
+                    continue;
+                }
+                ArrangementMidiClip copy = track.midiClips[c];
+                copy.wiredNode.reset();
+                copy.clip.startPositionBeats += loopLengthBeats;
+                track.midiClips.push_back(std::move(copy));
+                trackChanged = true;
+                ++duplicatedCount;
+            }
+
+            if (trackChanged) {
+                track.dirty = true;
+            }
+        }
+
+        loopStartSeconds_ += loopLengthSeconds;
+        loopEndSeconds_ += loopLengthSeconds;
+        engine.setLoopRegion(loopStartSeconds_, loopEndSeconds_);
+
+        statusMessage_ = duplicatedCount > 0
+                              ? (std::to_string(duplicatedCount) + " clip duplicata/e nella regione di loop successiva.")
+                              : "Regione di loop duplicata (nessuna clip al suo interno).";
+    }
 }
 
 }
