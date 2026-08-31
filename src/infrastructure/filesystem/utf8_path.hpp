@@ -12,4 +12,8 @@ namespace daw::infrastructure::filesystem {
 // non-ASCII bytes silently opens the wrong file (or fails to open at all) on Windows.
 [[nodiscard]] std::filesystem::path toNativePath(const std::string& utf8Path);
 
+// The mirror of toNativePath: converts a native path back into a UTF-8 std::string for storage in
+// the project file format, without going through the CRT's ANSI-codepage narrow conversion.
+[[nodiscard]] std::string toUtf8String(const std::filesystem::path& path);
+
 }

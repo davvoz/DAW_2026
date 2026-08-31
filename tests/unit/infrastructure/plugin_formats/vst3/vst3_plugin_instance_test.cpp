@@ -117,6 +117,28 @@ TEST(Vst3PluginInstanceTest, GetParameterRealtimeRoundTripsTheValueJustSet) {
     EXPECT_FLOAT_EQ(instance->getParameterRealtime(static_cast<daw::core::plugin_host::ParameterId>(id)), 0.25f);
 }
 
+TEST(Vst3PluginInstanceTest, HasEditorIsDeterministicAndRepeatable) {
+    Vst3PluginHost host;
+    auto instance = instantiateAdelay(host);
+    ASSERT_NE(instance, nullptr) << host.lastErrorMessage();
+
+    const bool first = instance->hasEditor();
+    EXPECT_EQ(instance->hasEditor(), first);
+    EXPECT_EQ(instance->hasEditor(), first);
+}
+
+TEST(Vst3PluginInstanceTest, AttachEditorWithNoWindowFailsWithoutCrashingWhenNoEditorExists) {
+    Vst3PluginHost host;
+    auto instance = instantiateAdelay(host);
+    ASSERT_NE(instance, nullptr) << host.lastErrorMessage();
+
+    if (instance->hasEditor()) {
+        GTEST_SKIP() << "ADelay exposes a native editor in this SDK build; attach requires a "
+                         "real HWND, covered by manual testing instead.";
+    }
+    EXPECT_FALSE(instance->attachEditor(nullptr).has_value());
+}
+
 TEST(Vst3PluginInstanceTest, SequentialProcessCallsAtVaryingBlockSizesDoNotDegrade) {
     Vst3PluginHost host;
     auto instance = instantiateAdelay(host);

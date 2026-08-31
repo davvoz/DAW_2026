@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <commdlg.h>
+#include <shobjidl.h>
 
 namespace daw::gui::common {
 
@@ -63,6 +64,37 @@ std::string saveProjectFileDialog() {
         return {};
     }
     return wideToUtf8(fileBuffer);
+}
+
+std::string openFolderDialog() {
+    std::string result;
+    const HRESULT coInitResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(coInitResult)) {
+        return result;
+    }
+
+    IFileOpenDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dialog)))) {
+        DWORD options = 0;
+        if (SUCCEEDED(dialog->GetOptions(&options))) {
+            dialog->SetOptions(options | FOS_PICKFOLDERS);
+        }
+        if (SUCCEEDED(dialog->Show(nullptr))) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dialog->GetResult(&item))) {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                    result = wideToUtf8(path);
+                    CoTaskMemFree(path);
+                }
+                item->Release();
+            }
+        }
+        dialog->Release();
+    }
+
+    CoUninitialize();
+    return result;
 }
 
 }

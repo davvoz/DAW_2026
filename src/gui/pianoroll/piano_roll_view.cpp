@@ -1,6 +1,7 @@
 #include "gui/pianoroll/piano_roll_view.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include <imgui.h>
@@ -18,11 +19,33 @@ bool isBlackKey(std::uint8_t pitch) noexcept {
     constexpr bool kBlack[12] = {false, true, false, true, false, false, true, false, true, false, true, false};
     return kBlack[pitch % 12];
 }
+
+// Mirrors MidiClipPlayerNode::process()'s own loop-wrap math (core/graph/nodes/midi_clip_player_node.cpp)
+// so the cursor shown here lands on the same clip-local beat the audio engine is actually
+// scheduling notes against, including the wraparound while a looping clip repeats.
+void drawPlayhead(const MidiClip& clip, std::optional<double> playheadSongBeats,
+                   const PianoRollGridSettings& settings, ImDrawList* drawList, ImVec2 canvasPos,
+                   ImVec2 canvasSize) {
+    if (!playheadSongBeats.has_value() || settings.visibleBeats <= 0.0) {
+        return;
+    }
+    double localBeat = *playheadSongBeats - clip.startPositionBeats;
+    if (clip.loopEnabled && clip.loopRegion.isValid() && clip.loopRegion.length() > 0.0 && localBeat > 0.0) {
+        const double loopLengthBeats = clip.loopRegion.length();
+        localBeat -= std::floor(localBeat / loopLengthBeats) * loopLengthBeats;
+    }
+    if (localBeat < 0.0 || localBeat > settings.visibleBeats) {
+        return;
+    }
+    const float x = beatToX(localBeat, canvasPos.x, canvasSize.x, settings);
+    drawList->AddLine(ImVec2(x, canvasPos.y), ImVec2(x, canvasPos.y + canvasSize.y), IM_COL32(220, 60, 60, 255), 2.0f);
+}
 }
 
 PianoRollView::PianoRollView(PianoRollGridSettings settings) : settings_(settings) {}
 
-void PianoRollView::draw(MidiClip& clip, const daw::core::tempo::TimeSignatureMap& timeSignatureMap) {
+void PianoRollView::draw(MidiClip& clip, const daw::core::tempo::TimeSignatureMap& timeSignatureMap,
+                          std::optional<double> playheadSongBeats) {
 
     if (selectedIndex_.has_value() && *selectedIndex_ >= clip.notes.size()) {
         selectedIndex_.reset();
@@ -172,6 +195,8 @@ void PianoRollView::draw(MidiClip& clip, const daw::core::tempo::TimeSignatureMa
         clip.notes.push_back(note);
         selectedIndex_ = clip.notes.size() - 1;
     }
+
+    drawPlayhead(clip, playheadSongBeats, settings_, drawList, canvasPos, canvasSize);
 
     ImGui::SetCursorScreenPos(ImVec2(canvasPos.x, canvasPos.y + canvasSize.y));
 }

@@ -1,17 +1,22 @@
 #include "infrastructure/plugin_formats/vst3/vst3_plugin_instance.hpp"
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 #include "infrastructure/plugin_formats/vst3/vst3_component_handler.hpp"
+#include "infrastructure/plugin_formats/vst3/vst3_plug_frame.hpp"
 
+#include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 #include "public.sdk/source/vst/hosting/plugprovider.h"
 #include "public.sdk/source/vst/hosting/processdata.h"
+#include "pluginterfaces/gui/iplugview.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 
@@ -24,11 +29,16 @@ using Steinberg::int32;
 using Steinberg::IPtr;
 using Steinberg::kResultOk;
 using Steinberg::kResultTrue;
+using Steinberg::IPlugView;
+using Steinberg::ViewRect;
+using Steinberg::Vst::Event;
+using Steinberg::Vst::EventList;
 using Steinberg::Vst::HostProcessData;
 using Steinberg::Vst::IAudioProcessor;
 using Steinberg::Vst::IComponent;
 using Steinberg::Vst::IEditController;
 using Steinberg::Vst::kAudio;
+using Steinberg::Vst::kEvent;
 using Steinberg::Vst::kInput;
 using Steinberg::Vst::kOutput;
 using Steinberg::Vst::kRealtime;
@@ -37,6 +47,8 @@ using Steinberg::Vst::ParameterChanges;
 using Steinberg::Vst::PlugProvider;
 using Steinberg::Vst::ProcessSetup;
 using Steinberg::Vst::SpeakerArrangement;
+
+constexpr int32 kMaxPendingNoteEvents = 64;
 
 std::string narrow(const Steinberg::Vst::TChar* wide) {
     std::string result;
@@ -56,6 +68,13 @@ struct Vst3PluginInstance::Impl {
         bool dirty{false};
     };
 
+    struct PendingNoteEvent {
+        bool isNoteOn{true};
+        std::int16_t pitch{0};
+        float velocity{0.0f};
+        std::int32_t sampleOffset{0};
+    };
+
     std::shared_ptr<VST3::Hosting::Module> module;
     IPtr<PlugProvider> provider;
     IPtr<IComponent> component;
@@ -66,15 +85,28 @@ struct Vst3PluginInstance::Impl {
     std::string name;
     std::uint32_t numChannels{0};
     bool active{false};
+    bool isInstrument{false};
+
+    IPtr<IPlugView> editorView;
+    std::unique_ptr<Vst3PlugFrame> editorFrame;
+    bool editorAttached{false};
 
     std::unique_ptr<HostProcessData> processData;
     std::unique_ptr<ParameterChanges> inputParameterChanges;
     std::unique_ptr<ParameterChanges> outputParameterChanges;
+    std::unique_ptr<EventList> inputEventList;
 
     std::vector<daw::core::plugin_host::ParameterInfo> parameterInfos;
     std::vector<PendingChange> pending;
 
+    std::array<PendingNoteEvent, kMaxPendingNoteEvents> pendingNoteEvents{};
+    std::size_t pendingNoteEventCount{0};
+
     ~Impl() {
+        if (editorView && editorAttached) {
+            editorView->removed();
+            editorView->setFrame(nullptr);
+        }
         if (audioProcessor && active) {
             audioProcessor->setProcessing(false);
         }
@@ -113,17 +145,40 @@ std::unique_ptr<Vst3PluginInstance> Vst3PluginInstance::create(std::shared_ptr<V
         return nullptr;
     }
 
-    if (impl.component->getBusCount(kAudio, kInput) != 1 || impl.component->getBusCount(kAudio, kOutput) != 1) {
-        error = "plug-in does not expose exactly one audio input bus and one audio output bus";
+    // A plug-in with 1 audio-input bus is a conventional effect; one with 0 audio-input buses is
+    // an instrument (it takes MIDI/note events instead, via an event bus, and only produces
+    // audio). This SDK version has no separate class-category constant for instruments -- bus
+    // topology is the only reliable signal.
+    const int32 numAudioInputBuses = impl.component->getBusCount(kAudio, kInput);
+    if (numAudioInputBuses != 0 && numAudioInputBuses != 1) {
+        error = "plug-in exposes an unsupported number of audio input buses (expected 0 or 1)";
         return nullptr;
     }
-    SpeakerArrangement stereoIn = Steinberg::Vst::SpeakerArr::kStereo;
+    if (impl.component->getBusCount(kAudio, kOutput) != 1) {
+        error = "plug-in does not expose exactly one audio output bus";
+        return nullptr;
+    }
+    impl.isInstrument = (numAudioInputBuses == 0);
+
     SpeakerArrangement stereoOut = Steinberg::Vst::SpeakerArr::kStereo;
-    if (impl.audioProcessor->setBusArrangements(&stereoIn, 1, &stereoOut, 1) != kResultTrue) {
-        error = "plug-in rejected a stereo/stereo bus arrangement";
-        return nullptr;
+    if (impl.isInstrument) {
+        if (impl.audioProcessor->setBusArrangements(nullptr, 0, &stereoOut, 1) != kResultTrue) {
+            error = "instrument plug-in rejected a stereo output bus arrangement";
+            return nullptr;
+        }
+        if (impl.component->getBusCount(kEvent, kInput) < 1) {
+            error = "instrument plug-in exposes no MIDI/event input bus";
+            return nullptr;
+        }
+        impl.component->activateBus(kEvent, kInput, 0, true);
+    } else {
+        SpeakerArrangement stereoIn = Steinberg::Vst::SpeakerArr::kStereo;
+        if (impl.audioProcessor->setBusArrangements(&stereoIn, 1, &stereoOut, 1) != kResultTrue) {
+            error = "plug-in rejected a stereo/stereo bus arrangement";
+            return nullptr;
+        }
+        impl.component->activateBus(kAudio, kInput, 0, true);
     }
-    impl.component->activateBus(kAudio, kInput, 0, true);
     impl.component->activateBus(kAudio, kOutput, 0, true);
     impl.numChannels = 2;
 
@@ -142,7 +197,11 @@ std::unique_ptr<Vst3PluginInstance> Vst3PluginInstance::create(std::shared_ptr<V
         return nullptr;
     }
     impl.active = true;
-    if (impl.audioProcessor->setProcessing(true) != kResultTrue) {
+    // setProcessing() is optional per the VST3 spec -- a plug-in may legitimately return
+    // kNotImplemented instead of kResultTrue (confirmed against a real plug-in, MonkSynth, which
+    // does exactly this). Only a hard rejection is fatal.
+    const auto processingResult = impl.audioProcessor->setProcessing(true);
+    if (processingResult != kResultTrue && processingResult != Steinberg::kNotImplemented) {
         error = "setProcessing(true) failed";
         return nullptr;
     }
@@ -156,6 +215,16 @@ std::unique_ptr<Vst3PluginInstance> Vst3PluginInstance::create(std::shared_ptr<V
     if (impl.controller) {
         impl.componentHandler = std::make_unique<Vst3ComponentHandler>();
         impl.controller->setComponentHandler(impl.componentHandler.get());
+
+        // Created once and kept for the instance's lifetime; attachEditor()/detachEditor() just
+        // call attached()/removed() on this same view rather than recreating it each time a host
+        // window opens/closes. A null result (most effects, and some instruments) just means this
+        // plug-in has no native editor -- hasEditor() reports that, nothing else treats it as an
+        // error.
+        impl.editorView = IPtr<IPlugView>(impl.controller->createView(Steinberg::Vst::ViewType::kEditor), false);
+        if (impl.editorView) {
+            impl.editorFrame = std::make_unique<Vst3PlugFrame>();
+        }
 
         const int32 count = impl.controller->getParameterCount();
         for (int32 i = 0; i < count; ++i) {
@@ -175,6 +244,7 @@ std::unique_ptr<Vst3PluginInstance> Vst3PluginInstance::create(std::shared_ptr<V
 
     impl.inputParameterChanges = std::make_unique<ParameterChanges>(static_cast<int32>(impl.parameterInfos.size()));
     impl.outputParameterChanges = std::make_unique<ParameterChanges>(static_cast<int32>(impl.parameterInfos.size()));
+    impl.inputEventList = std::make_unique<EventList>(kMaxPendingNoteEvents);
 
     return self;
 }
@@ -207,7 +277,9 @@ void Vst3PluginInstance::setParameterRealtime(daw::core::graph::NodeParameterId 
 
 }
 
-std::uint32_t Vst3PluginInstance::numInputChannels() const noexcept { return impl_->numChannels; }
+std::uint32_t Vst3PluginInstance::numInputChannels() const noexcept {
+    return impl_->isInstrument ? 0u : impl_->numChannels;
+}
 std::uint32_t Vst3PluginInstance::numOutputChannels() const noexcept { return impl_->numChannels; }
 
 void Vst3PluginInstance::process(const daw::core::graph::AudioBlockContext& context) noexcept {
@@ -225,13 +297,45 @@ void Vst3PluginInstance::process(const daw::core::graph::AudioBlockContext& cont
         change.dirty = false;
     }
 
+    if (!impl.isInstrument) {
+        for (std::uint32_t c = 0; c < impl.numChannels; ++c) {
+            impl.processData->setChannelBuffer(Steinberg::Vst::kInput, 0, static_cast<int32>(c),
+                                                const_cast<float*>(context.inputs.size() > c ? context.inputs[c]
+                                                                                              : nullptr));
+        }
+    }
     for (std::uint32_t c = 0; c < impl.numChannels; ++c) {
-        impl.processData->setChannelBuffer(Steinberg::Vst::kInput, 0, static_cast<int32>(c),
-                                            const_cast<float*>(context.inputs.size() > c ? context.inputs[c]
-                                                                                          : nullptr));
         impl.processData->setChannelBuffer(Steinberg::Vst::kOutput, 0, static_cast<int32>(c),
                                             context.outputs.size() > c ? context.outputs[c] : nullptr);
     }
+
+    impl.inputEventList->clear();
+    for (std::size_t i = 0; i < impl.pendingNoteEventCount; ++i) {
+        const Impl::PendingNoteEvent& pending = impl.pendingNoteEvents[i];
+        Event event{};
+        event.busIndex = 0;
+        event.sampleOffset = pending.sampleOffset;
+        event.ppqPosition = 0.0;
+        event.flags = Event::kIsLive;
+        if (pending.isNoteOn) {
+            event.type = Event::kNoteOnEvent;
+            event.noteOn.channel = 0;
+            event.noteOn.pitch = pending.pitch;
+            event.noteOn.tuning = 0.0f;
+            event.noteOn.velocity = pending.velocity;
+            event.noteOn.length = 0;
+            event.noteOn.noteId = -1;
+        } else {
+            event.type = Event::kNoteOffEvent;
+            event.noteOff.channel = 0;
+            event.noteOff.pitch = pending.pitch;
+            event.noteOff.velocity = pending.velocity;
+            event.noteOff.noteId = -1;
+            event.noteOff.tuning = 0.0f;
+        }
+        impl.inputEventList->addEvent(event);
+    }
+    impl.pendingNoteEventCount = 0;
 
     Steinberg::Vst::ProcessContext processContext{};
     processContext.state = Steinberg::Vst::ProcessContext::kContTimeValid;
@@ -259,9 +363,82 @@ void Vst3PluginInstance::process(const daw::core::graph::AudioBlockContext& cont
     data.numSamples = static_cast<int32>(context.numFrames);
     data.inputParameterChanges = impl.inputParameterChanges.get();
     data.outputParameterChanges = impl.outputParameterChanges.get();
+    data.inputEvents = impl.inputEventList.get();
     data.processContext = &processContext;
 
     impl.audioProcessor->process(data);
+}
+
+void Vst3PluginInstance::pushNoteOn(std::uint8_t pitch, float velocity01, std::int32_t sampleOffset) noexcept {
+    if (impl_->pendingNoteEventCount >= impl_->pendingNoteEvents.size()) {
+        return;
+    }
+    Impl::PendingNoteEvent& slot = impl_->pendingNoteEvents[impl_->pendingNoteEventCount++];
+    slot.isNoteOn = true;
+    slot.pitch = static_cast<std::int16_t>(pitch);
+    slot.velocity = velocity01;
+    slot.sampleOffset = sampleOffset;
+}
+
+bool Vst3PluginInstance::hasEditor() const noexcept { return impl_->editorView != nullptr; }
+
+std::optional<daw::core::plugin_host::EditorSize> Vst3PluginInstance::attachEditor(void* nativeParentWindow) {
+    Impl& impl = *impl_;
+    if (!impl.editorView) {
+        return std::nullopt;
+    }
+    if (impl.editorView->isPlatformTypeSupported(Steinberg::kPlatformTypeHWND) != kResultTrue) {
+        return std::nullopt;
+    }
+    // Set before attached(), matching the VST3 SDK's own reference host (editorhost.cpp): some
+    // plug-ins rely on a non-null frame being reachable during attach for correct initial sizing.
+    impl.editorView->setFrame(impl.editorFrame.get());
+    if (impl.editorView->attached(nativeParentWindow, Steinberg::kPlatformTypeHWND) != kResultOk) {
+        impl.editorView->setFrame(nullptr);
+        return std::nullopt;
+    }
+    impl.editorAttached = true;
+
+    ViewRect rect{};
+    if (impl.editorView->getSize(&rect) != kResultOk) {
+        impl.editorView->removed();
+        impl.editorView->setFrame(nullptr);
+        impl.editorAttached = false;
+        return std::nullopt;
+    }
+    return daw::core::plugin_host::EditorSize{static_cast<std::uint32_t>(rect.getWidth()),
+                                               static_cast<std::uint32_t>(rect.getHeight())};
+}
+
+bool Vst3PluginInstance::editorCanResize() const noexcept {
+    return impl_->editorView && impl_->editorView->canResize() == kResultTrue;
+}
+
+void Vst3PluginInstance::resizeEditor(std::uint32_t width, std::uint32_t height) noexcept {
+    if (!impl_->editorView) {
+        return;
+    }
+    ViewRect rect{0, 0, static_cast<int32>(width), static_cast<int32>(height)};
+    impl_->editorView->onSize(&rect);
+}
+
+void Vst3PluginInstance::detachEditor() noexcept {
+    if (impl_->editorView && impl_->editorAttached) {
+        impl_->editorView->removed();
+        impl_->editorView->setFrame(nullptr);
+        impl_->editorAttached = false;
+    }
+}
+
+void Vst3PluginInstance::pushNoteOff(std::uint8_t pitch, float velocity01, std::int32_t sampleOffset) noexcept {
+    if (impl_->pendingNoteEventCount >= impl_->pendingNoteEvents.size()) {
+        return;
+    }
+    Impl::PendingNoteEvent& slot = impl_->pendingNoteEvents[impl_->pendingNoteEventCount++];
+    slot.isNoteOn = false;
+    slot.pitch = static_cast<std::int16_t>(pitch);
+    slot.velocity = velocity01;
+    slot.sampleOffset = sampleOffset;
 }
 
 }

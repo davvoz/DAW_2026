@@ -10,4 +10,7 @@ namespace daw::gui::common {
 [[nodiscard]] std::string openProjectFileDialog();
 [[nodiscard]] std::string saveProjectFileDialog();
 
+// Returns an empty string if the user cancels.
+[[nodiscard]] std::string openFolderDialog();
+
 }

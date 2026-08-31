@@ -13,7 +13,10 @@ class PianoRollView {
 public:
     explicit PianoRollView(PianoRollGridSettings settings = {});
 
-    void draw(daw::core::midi::MidiClip& clip, const daw::core::tempo::TimeSignatureMap& timeSignatureMap);
+    // playheadSongBeats is the transport position in song beats; pass std::nullopt when there's no
+    // loaded engine to track. Mirrors WaveformView::drawEditable's playheadSongBeats parameter.
+    void draw(daw::core::midi::MidiClip& clip, const daw::core::tempo::TimeSignatureMap& timeSignatureMap,
+              std::optional<double> playheadSongBeats = std::nullopt);
 
     [[nodiscard]] const PianoRollGridSettings& settings() const noexcept { return settings_; }
 

@@ -25,4 +25,22 @@ std::filesystem::path toNativePath(const std::string& utf8Path) {
 #endif
 }
 
+std::string toUtf8String(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const std::wstring wide = path.wstring();
+    if (wide.empty()) {
+        return {};
+    }
+    const int narrowLen = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (narrowLen <= 0) {
+        return path.string();
+    }
+    std::string result(static_cast<std::size_t>(narrowLen - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, result.data(), narrowLen, nullptr, nullptr);
+    return result;
+#else
+    return path.string();
+#endif
+}
+
 }

@@ -4,7 +4,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <system_error>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -37,8 +39,10 @@ using daw::core::tempo::TimeSignaturePoint;
 using daw::core::warping::WarpMarker;
 using daw::core::warping::WarpMarkerTrack;
 using daw::core::warping::WarpMode;
+using daw::core::plugin_host::PluginDescriptor;
 using daw::gui::arrangement::ArrangementClip;
 using daw::gui::arrangement::ArrangementMidiClip;
+using daw::gui::arrangement::ArrangementPluginInsert;
 using daw::gui::arrangement::ArrangementTrack;
 using nlohmann::json;
 
@@ -291,6 +295,50 @@ ArrangementMidiClip midiClipFromJson(const json& j) {
     return arrangementClip;
 }
 
+json pluginDescriptorToJson(const PluginDescriptor& descriptor) {
+    return json{
+        {"uniqueId", descriptor.uniqueId},
+        {"name", descriptor.name},
+        {"vendor", descriptor.vendor},
+        {"path", daw::infrastructure::filesystem::toUtf8String(descriptor.path)},
+    };
+}
+
+// A missing/invalid uniqueId or path means the plugin can never be re-instantiated -- callers
+// skip the entry (with a warning) instead of loading a dead reference that will just fail
+// silently later.
+std::optional<PluginDescriptor> pluginDescriptorFromJson(const json& j) {
+    const std::string uniqueId = j.value("uniqueId", std::string{});
+    const std::string pathUtf8 = j.value("path", std::string{});
+    if (uniqueId.empty() || pathUtf8.empty()) {
+        return std::nullopt;
+    }
+    PluginDescriptor descriptor;
+    descriptor.uniqueId = uniqueId;
+    descriptor.name = j.value("name", std::string{});
+    descriptor.vendor = j.value("vendor", std::string{});
+    descriptor.path = daw::infrastructure::filesystem::toNativePath(pathUtf8);
+    return descriptor;
+}
+
+json pluginInsertToJson(const ArrangementPluginInsert& insert) {
+    json j = pluginDescriptorToJson(insert.descriptor);
+    j["bypassed"] = insert.bypassed;
+    return j;
+}
+
+std::optional<ArrangementPluginInsert> pluginInsertFromJson(const json& j, std::vector<std::string>& warnings) {
+    auto descriptor = pluginDescriptorFromJson(j);
+    if (!descriptor.has_value()) {
+        warnings.push_back("Voce di insert-chain incompleta ignorata (manca uniqueId o path).");
+        return std::nullopt;
+    }
+    ArrangementPluginInsert insert;
+    insert.descriptor = std::move(*descriptor);
+    insert.bypassed = j.value("bypassed", false);
+    return insert;
+}
+
 json trackToJson(const ArrangementTrack& track) {
     json clips = json::array();
     for (const ArrangementClip& clip : track.clips) {
@@ -300,6 +348,10 @@ json trackToJson(const ArrangementTrack& track) {
     for (const ArrangementMidiClip& clip : track.midiClips) {
         midiClips.push_back(midiClipToJson(clip));
     }
+    json insertChain = json::array();
+    for (const ArrangementPluginInsert& insert : track.insertChain) {
+        insertChain.push_back(pluginInsertToJson(insert));
+    }
 
     return json{
         {"name", track.name},
@@ -307,6 +359,8 @@ json trackToJson(const ArrangementTrack& track) {
         {"numChannels", track.numChannels},
         {"clips", clips},
         {"midiClips", midiClips},
+        {"insertChain", insertChain},
+        {"instrument", track.instrument.has_value() ? pluginDescriptorToJson(*track.instrument) : json(nullptr)},
     };
 }
 
@@ -331,6 +385,19 @@ ArrangementTrack trackFromJson(const json& j, std::vector<std::string>& warnings
     if (j.contains("midiClips")) {
         for (const auto& clipJson : j.at("midiClips")) {
             track.midiClips.push_back(midiClipFromJson(clipJson));
+        }
+    }
+    if (j.contains("insertChain")) {
+        for (const auto& insertJson : j.at("insertChain")) {
+            if (auto insert = pluginInsertFromJson(insertJson, warnings); insert.has_value()) {
+                track.insertChain.push_back(std::move(*insert));
+            }
+        }
+    }
+    if (j.contains("instrument") && !j.at("instrument").is_null()) {
+        track.instrument = pluginDescriptorFromJson(j.at("instrument"));
+        if (!track.instrument.has_value()) {
+            warnings.push_back("Strumento della traccia \"" + track.name + "\" ignorato (manca uniqueId o path).");
         }
     }
 

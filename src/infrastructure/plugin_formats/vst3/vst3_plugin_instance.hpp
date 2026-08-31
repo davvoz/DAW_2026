@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "core/plugin_host/i_plugin_instance.hpp"
@@ -43,6 +44,15 @@ public:
     [[nodiscard]] std::uint32_t numInputChannels() const noexcept override;
     [[nodiscard]] std::uint32_t numOutputChannels() const noexcept override;
     void setParameterRealtime(daw::core::graph::NodeParameterId id, float value) noexcept override;
+
+    void pushNoteOn(std::uint8_t pitch, float velocity01, std::int32_t sampleOffset) noexcept override;
+    void pushNoteOff(std::uint8_t pitch, float velocity01, std::int32_t sampleOffset) noexcept override;
+
+    [[nodiscard]] bool hasEditor() const noexcept override;
+    [[nodiscard]] std::optional<daw::core::plugin_host::EditorSize> attachEditor(void* nativeParentWindow) override;
+    [[nodiscard]] bool editorCanResize() const noexcept override;
+    void resizeEditor(std::uint32_t width, std::uint32_t height) noexcept override;
+    void detachEditor() noexcept override;
 
 private:
     Vst3PluginInstance();

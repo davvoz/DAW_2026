@@ -28,10 +28,12 @@ using daw::core::project::TrackKind;
 using daw::core::tempo::TempoCurveType;
 using daw::core::tempo::TempoPoint;
 using daw::core::tempo::TimeSignaturePoint;
+using daw::core::plugin_host::PluginDescriptor;
 using daw::core::warping::WarpMarker;
 using daw::core::warping::WarpMode;
 using daw::gui::arrangement::ArrangementClip;
 using daw::gui::arrangement::ArrangementMidiClip;
+using daw::gui::arrangement::ArrangementPluginInsert;
 using daw::gui::arrangement::ArrangementTrack;
 
 void appendBytes(std::vector<std::uint8_t>& out, const void* data, std::size_t size) {
@@ -304,6 +306,73 @@ TEST_F(ProjectFileTest, AudioClipWithEmptySourcePathIsNotReloadedAndKeepsItsLabe
     ASSERT_EQ(loaded.tracks[0].clips.size(), 1u);
     EXPECT_EQ(loaded.tracks[0].clips[0].label, "Tono generato");
     EXPECT_EQ(loaded.tracks[0].clips[0].clip.source, nullptr);
+}
+
+TEST_F(ProjectFileTest, PluginInsertChainRoundTripsThroughSaveAndLoad) {
+    const std::string projectPath = tempPath("project_file_test_insert_chain.dawproj");
+
+    ProjectData data;
+    ArrangementTrack track;
+    track.kind = TrackKind::Audio;
+
+    ArrangementPluginInsert activeInsert;
+    activeInsert.descriptor.uniqueId = "{11111111-2222-3333-4444-555555555555}";
+    activeInsert.descriptor.name = "Delayer";
+    activeInsert.descriptor.vendor = "Acme Plugins";
+    // Exercises the UTF-8 round trip through toUtf8String()/toNativePath() for a non-ASCII path.
+    activeInsert.descriptor.path = std::filesystem::path(L"C:/VST3/Caf\u00e9 Delay.vst3");
+    activeInsert.bypassed = false;
+    track.insertChain.push_back(activeInsert);
+
+    ArrangementPluginInsert bypassedInsert;
+    bypassedInsert.descriptor.uniqueId = "{66666666-7777-8888-9999-000000000000}";
+    bypassedInsert.descriptor.name = "Squasher";
+    bypassedInsert.descriptor.vendor = "Acme Plugins";
+    bypassedInsert.descriptor.path = std::filesystem::path("C:/VST3/Squasher.vst3");
+    bypassedInsert.bypassed = true;
+    track.insertChain.push_back(bypassedInsert);
+
+    data.tracks.push_back(track);
+
+    ASSERT_TRUE(saveProjectFile(projectPath, data).success);
+
+    ProjectData loaded;
+    const auto result = loadProjectFile(projectPath, loaded);
+    ASSERT_TRUE(result.success) << result.errorMessage;
+    EXPECT_TRUE(result.warnings.empty());
+
+    ASSERT_EQ(loaded.tracks.size(), 1u);
+    ASSERT_EQ(loaded.tracks[0].insertChain.size(), 2u);
+
+    const ArrangementPluginInsert& loadedActive = loaded.tracks[0].insertChain[0];
+    EXPECT_EQ(loadedActive.descriptor.uniqueId, activeInsert.descriptor.uniqueId);
+    EXPECT_EQ(loadedActive.descriptor.name, activeInsert.descriptor.name);
+    EXPECT_EQ(loadedActive.descriptor.vendor, activeInsert.descriptor.vendor);
+    EXPECT_EQ(loadedActive.descriptor.path, activeInsert.descriptor.path);
+    EXPECT_FALSE(loadedActive.bypassed);
+
+    const ArrangementPluginInsert& loadedBypassed = loaded.tracks[0].insertChain[1];
+    EXPECT_EQ(loadedBypassed.descriptor.uniqueId, bypassedInsert.descriptor.uniqueId);
+    EXPECT_TRUE(loadedBypassed.bypassed);
+}
+
+TEST_F(ProjectFileTest, LoadSkipsAnIncompletePluginInsertEntryAndReportsAWarning) {
+    const std::string path = tempPath("project_file_test_incomplete_insert.dawproj");
+    std::ofstream(path) << R"({
+        "formatVersion": 1,
+        "tracks": [{
+            "name": "t", "kind": "audio", "numChannels": 2,
+            "clips": [], "midiClips": [],
+            "insertChain": [{"name": "No uniqueId or path"}]
+        }]
+    })";
+
+    ProjectData loaded;
+    const auto result = loadProjectFile(path, loaded);
+    ASSERT_TRUE(result.success) << result.errorMessage;
+    ASSERT_EQ(loaded.tracks.size(), 1u);
+    EXPECT_TRUE(loaded.tracks[0].insertChain.empty());
+    EXPECT_EQ(result.warnings.size(), 1u);
 }
 
 TEST_F(ProjectFileTest, LoadRejectsAFileFormatNewerThanSupported) {

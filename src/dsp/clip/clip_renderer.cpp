@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -36,36 +37,33 @@ const float* readPaddedOrDirect(const AudioSampleBuffer& source, std::size_t cha
     return scratch.data();
 }
 
-std::shared_ptr<const AudioSampleBuffer> renderWarped(const AudioClip& clip, ITimeStretchAlgorithm& stretchAlgorithm,
-                                                        const TempoMap* tempoMap) {
-    if (tempoMap == nullptr) {
-        return clip.source;
-    }
+struct TrimFrames {
+    std::size_t offsetFrames{0};
+    std::size_t trimmedFrames{0};
+};
 
-    const AudioSampleBuffer& source = *clip.source;
+TrimFrames computeTrimFrames(const AudioSampleBuffer& source, double offsetSeconds,
+                              const std::optional<double>& lengthSeconds) {
+    const auto sourceFrames = source.numFrames();
+    const auto offsetFrames =
+        std::min(static_cast<std::size_t>(std::max(0.0, offsetSeconds) * source.sampleRate), sourceFrames);
+    const auto availableFrames = sourceFrames - offsetFrames;
+    const auto trimmedFrames =
+        lengthSeconds.has_value()
+            ? std::min(availableFrames, static_cast<std::size_t>(std::max(0.0, *lengthSeconds) * source.sampleRate))
+            : availableFrames;
+    return {offsetFrames, trimmedFrames};
+}
+
+// Runs `source` through the stretch algorithm to produce `outputTotalFrames` of output, mapping each
+// output frame back to a source frame via `mapOutputFrameToInputFrame` (frames relative to
+// `sourceOffsetFrames`). Used both for tempo-synced warping and for plain pitch-shifting (identity map).
+std::shared_ptr<const AudioSampleBuffer> renderThroughStretch(
+    const AudioSampleBuffer& source, std::size_t sourceOffsetFrames, std::size_t trimEndFrame,
+    std::size_t outputTotalFrames, double pitchShiftSemitones, daw::core::warping::WarpMode stretchMode,
+    ITimeStretchAlgorithm& stretchAlgorithm, const std::function<double(double)>& mapOutputFrameToInputFrame) {
     const auto numChannels = source.numChannels();
     const double sampleRate = source.sampleRate;
-    const auto sourceFrames = source.numFrames();
-
-    const auto sourceOffsetFrames =
-        std::min(static_cast<std::size_t>(std::max(0.0, clip.sourceOffsetSeconds) * sampleRate), sourceFrames);
-    const auto availableFrames = sourceFrames - sourceOffsetFrames;
-    const auto trimmedFrames =
-        clip.sourceLengthSeconds.has_value()
-            ? std::min(availableFrames,
-                       static_cast<std::size_t>(std::max(0.0, *clip.sourceLengthSeconds) * sampleRate))
-            : availableFrames;
-    const std::size_t trimEndFrame = sourceOffsetFrames + trimmedFrames;
-    const double nativeDurationSeconds = static_cast<double>(trimmedFrames) / sampleRate;
-
-    const double clipStartBeat = tempoMap->secondsToBeat(clip.startPositionSeconds);
-
-    const double beatAtZero = clip.warpMarkers.audioTimeToBeat(0.0);
-    const double totalClipBeats = clip.warpMarkers.audioTimeToBeat(nativeDurationSeconds) - beatAtZero;
-    const double outputDurationSeconds =
-        tempoMap->beatToSeconds(clipStartBeat + totalClipBeats) - clip.startPositionSeconds;
-    const auto outputTotalFrames =
-        static_cast<std::size_t>(std::clamp(outputDurationSeconds, 0.0, kMaxRenderSeconds) * sampleRate);
 
     auto result = std::make_shared<AudioSampleBuffer>();
     result->sampleRate = sampleRate;
@@ -74,14 +72,8 @@ std::shared_ptr<const AudioSampleBuffer> renderWarped(const AudioClip& clip, ITi
         return result;
     }
 
-    stretchAlgorithm.prepare(sampleRate, static_cast<std::uint32_t>(numChannels), clip.warpMarkers.stretchMode);
-    stretchAlgorithm.setParameters(TimeStretchParameters{.pitchShiftSemitones = clip.pitchSemitones});
-
-    const auto mapOutputFrameToInputFrame = [&](double outputFrame) -> double {
-        const double projectSeconds = clip.startPositionSeconds + outputFrame / sampleRate;
-        const double beat = tempoMap->secondsToBeat(projectSeconds) - clipStartBeat + beatAtZero;
-        return clip.warpMarkers.beatToAudioTime(beat) * sampleRate;
-    };
+    stretchAlgorithm.prepare(sampleRate, static_cast<std::uint32_t>(numChannels), stretchMode);
+    stretchAlgorithm.setParameters(TimeStretchParameters{.pitchShiftSemitones = pitchShiftSemitones});
 
     const RenderPlan plan = planWarpRender(outputTotalFrames, stretchAlgorithm.inputLatency(),
                                             stretchAlgorithm.outputLatency(),
@@ -123,6 +115,50 @@ std::shared_ptr<const AudioSampleBuffer> renderWarped(const AudioClip& clip, ITi
     }
 
     return result;
+}
+
+std::shared_ptr<const AudioSampleBuffer> renderWarped(const AudioClip& clip, ITimeStretchAlgorithm& stretchAlgorithm,
+                                                        const TempoMap* tempoMap) {
+    if (tempoMap == nullptr) {
+        return clip.source;
+    }
+
+    const AudioSampleBuffer& source = *clip.source;
+    const double sampleRate = source.sampleRate;
+
+    const TrimFrames trim = computeTrimFrames(source, clip.sourceOffsetSeconds, clip.sourceLengthSeconds);
+    const std::size_t trimEndFrame = trim.offsetFrames + trim.trimmedFrames;
+    const double nativeDurationSeconds = static_cast<double>(trim.trimmedFrames) / sampleRate;
+
+    const double clipStartBeat = tempoMap->secondsToBeat(clip.startPositionSeconds);
+
+    const double beatAtZero = clip.warpMarkers.audioTimeToBeat(0.0);
+    const double totalClipBeats = clip.warpMarkers.audioTimeToBeat(nativeDurationSeconds) - beatAtZero;
+    const double outputDurationSeconds =
+        tempoMap->beatToSeconds(clipStartBeat + totalClipBeats) - clip.startPositionSeconds;
+    const auto outputTotalFrames =
+        static_cast<std::size_t>(std::clamp(outputDurationSeconds, 0.0, kMaxRenderSeconds) * sampleRate);
+
+    const auto mapOutputFrameToInputFrame = [&](double outputFrame) -> double {
+        const double projectSeconds = clip.startPositionSeconds + outputFrame / sampleRate;
+        const double beat = tempoMap->secondsToBeat(projectSeconds) - clipStartBeat + beatAtZero;
+        return clip.warpMarkers.beatToAudioTime(beat) * sampleRate;
+    };
+
+    return renderThroughStretch(source, trim.offsetFrames, trimEndFrame, outputTotalFrames, clip.pitchSemitones,
+                                 clip.warpMarkers.stretchMode, stretchAlgorithm, mapOutputFrameToInputFrame);
+}
+
+// Transposes a non-warped clip without changing its duration: output frame N maps to input frame N
+// (relative to the trim offset), so the stretch algorithm applies pitch shift only.
+std::shared_ptr<const AudioSampleBuffer> renderPitchShiftOnly(const AudioClip& clip,
+                                                                 ITimeStretchAlgorithm& stretchAlgorithm) {
+    const AudioSampleBuffer& source = *clip.source;
+    const TrimFrames trim = computeTrimFrames(source, clip.sourceOffsetSeconds, clip.sourceLengthSeconds);
+    const auto identityMap = [](double outputFrame) { return outputFrame; };
+    return renderThroughStretch(source, trim.offsetFrames, trim.offsetFrames + trim.trimmedFrames,
+                                 trim.trimmedFrames, clip.pitchSemitones, daw::core::warping::WarpMode::Complex,
+                                 stretchAlgorithm, identityMap);
 }
 
 struct FrameRange {
@@ -253,10 +289,14 @@ std::shared_ptr<const AudioSampleBuffer> prepareClipBuffer(const AudioClip& clip
     }
 
     const bool isTrimmed = clip.sourceOffsetSeconds > 0.0 || clip.sourceLengthSeconds.has_value();
-    const std::shared_ptr<const AudioSampleBuffer> content =
-        clip.warpEnabled
-            ? renderWarped(clip, stretchAlgorithm, tempoMap)
-            : (isTrimmed ? applyTrim(*clip.source, clip.sourceOffsetSeconds, clip.sourceLengthSeconds) : clip.source);
+    std::shared_ptr<const AudioSampleBuffer> content;
+    if (clip.warpEnabled) {
+        content = renderWarped(clip, stretchAlgorithm, tempoMap);
+    } else if (clip.pitchSemitones != 0.0) {
+        content = renderPitchShiftOnly(clip, stretchAlgorithm);
+    } else {
+        content = isTrimmed ? applyTrim(*clip.source, clip.sourceOffsetSeconds, clip.sourceLengthSeconds) : clip.source;
+    }
 
     const std::shared_ptr<const AudioSampleBuffer> looped =
         clip.loopEnabled ? bakeLoopCrossfade(*content, resolveLoopFrameRange(clip, *content, tempoMap)) : content;
